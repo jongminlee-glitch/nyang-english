@@ -120,8 +120,15 @@ RETRY OF PREVIOUS HINT: ${b.isRetry ? 'yes' : 'no'}`
     }
   ];
   const history = (b.history || []).slice(-16).map(m => ({ role: m.role, content: String(m.content) }));
-  const res = claude_(MODEL_CHAT, system, history, 400);
-  return parseJson_(res);
+  let res = claude_(MODEL_CHAT, system, history, 700);
+  try { return parseJson_(res); } catch (e) {
+    // 형식이 깨지면 한 번만 재시도 (원문은 진단용으로 보관)
+    PropertiesService.getScriptProperties().setProperty('LAST_BAD_JSON', String(res).slice(0, 2000));
+    const retry = history.concat([{ role: 'assistant', content: String(res).slice(0, 1500) || '(empty)' },
+                                  { role: 'user', content: 'Format error. Reply again with ONLY the JSON object described in the system prompt.' }]);
+    res = claude_(MODEL_CHAT, system, retry, 700);
+    return parseJson_(res);
+  }
 }
 
 /* ---------- 오답노트 저장 ---------- */
@@ -320,7 +327,11 @@ function withLock_(fn) { const l = LockService.getScriptLock(); l.waitLock(20000
 function today_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'); }
 function addDays_(ymd, n) { const d = new Date(ymd + 'T00:00:00+09:00'); d.setDate(d.getDate() + n); return Utilities.formatDate(d, TZ, 'yyyy-MM-dd'); }
 function daysBetween_(a, b) { return Math.round((new Date(b + 'T00:00:00+09:00') - new Date(a + 'T00:00:00+09:00')) / 86400000); }
-function parseJson_(t) { const m = String(t).match(/\{[\s\S]*\}/); if (!m) throw new Error('bad_model_json'); return JSON.parse(m[0]); }
+function parseJson_(t) {
+  const m = String(t).replace(/```(?:json)?/g, '').match(/\{[\s\S]*\}/);
+  if (!m) throw new Error('bad_model_json');
+  try { return JSON.parse(m[0]); } catch (e) { throw new Error('bad_model_json'); }
+}
 function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 
 /* ---------- 연결 확인용: 편집기에서 실행 ---------- */
