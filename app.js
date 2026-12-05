@@ -684,21 +684,25 @@ function level() {
       <div class="row" style="justify-content:center;gap:18px;margin-top:10px">
         <button class="mic ${listening ? 'live' : ''}" id="mic">🎙️</button></div>
       <div class="center muted">${listening ? '말하는 중… 끝나면 다시 눌러요' : '눌러서 말하기'}</div>
+      <div class="textin"><input id="ltx" placeholder="말하기가 어려우면 여기에 입력"><button class="btn small" id="ltxGo">입력</button></div>
       <details style="margin-top:20px"><summary class="muted">테스트 없이 직접 고를래요</summary>
         <div class="chips" style="margin-top:8px">${['초급1', '초급2', '초급3', '중급1', '중급2', '중급3'].map(l => `<button class="chip" data-lv="${l}">${l}</button>`).join('')}</div></details>`;
     document.getElementById('back').onclick = () => go('home');
     $app.querySelectorAll('[data-lv]').forEach(b => b.onclick = async () => {
       try { await api('setLevel', { level: b.dataset.lv }); S.state = null; toast(b.dataset.lv + '로 설정했어요'); go('home'); } catch (e) { toast(e.message); }
     });
-    document.getElementById('mic').onclick = async () => {
-      if (listening) return stopListening();
-      const pr = listen(); draw();
-      try {
-        const r = await pr;
+    const answered = r => {
         draw(`<div class="confirm" style="margin-top:10px"><div class="muted">내 답</div><b>${esc(r.text)}</b>
           <div><button class="btn small" id="ok">다음</button><button class="btn small ghost" id="re">다시</button></div></div>`);
         document.getElementById('re').onclick = () => draw();
         document.getElementById('ok').onclick = () => { L.answers.push({ q: q.q, a: r.text }); L.i++; if (L.i < LEVEL_QS.length) draw(); else finish(); };
+    };
+    document.getElementById('ltxGo').onclick = () => { const v = document.getElementById('ltx').value.trim(); if (v) answered({ text: v, conf: 1 }); };
+    document.getElementById('mic').onclick = async () => {
+      if (listening) return stopListening();
+      const pr = listen(); draw();
+      try {
+        answered(await pr);
       } catch (e) { draw(); toast(e.message); }
     };
   };

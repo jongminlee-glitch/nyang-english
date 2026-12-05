@@ -21,7 +21,7 @@ button{font-family:inherit;font-size:16px;cursor:pointer}
 h1,h2,h3,.jua{font-family:"Jua","Noto Sans KR",sans-serif;font-weight:400;letter-spacing:-.2px}
 #app{max-width:680px;margin:0 auto;padding:12px 16px calc(96px + env(safe-area-inset-bottom))}
 .top{display:flex;align-items:center;gap:10px;padding:6px 0 10px}
-.top h1{font-size:24px;margin:0;flex:1}
+.top h1{font-size:21px;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pill{display:inline-flex;align-items:center;gap:4px;background:#fff;border:1.5px solid var(--line);border-radius:999px;padding:4px 10px;font-size:14px;font-weight:700;white-space:nowrap}
 .card{background:var(--card);border:1.5px solid var(--line);border-radius:var(--radius);padding:16px;margin:0 0 14px}
 .coach{display:flex;gap:10px;align-items:flex-end;margin:4px 0 14px}
@@ -41,7 +41,7 @@ h1,h2,h3,.jua{font-family:"Jua","Noto Sans KR",sans-serif;font-weight:400;letter
 .tile .done{position:absolute;top:6px;right:6px;background:rgba(255,255,255,.92);color:var(--ok);border-radius:999px;font-size:12px;padding:1px 8px;font-weight:700}
 .hero{position:relative;border-radius:var(--radius);overflow:hidden;margin-bottom:12px}
 .hero img{width:100%;max-height:300px;object-fit:cover;display:block}
-.credit{position:absolute;right:8px;bottom:6px;font-size:10px;color:#fff;opacity:.8;text-shadow:0 0 3px #000}
+.credit{position:absolute;right:8px;top:6px;font-size:10px;color:#fff;opacity:.8;text-shadow:0 0 3px #000}
 .credit-s{font-size:10px;color:var(--sub);text-align:right;margin-top:-8px;margin-bottom:6px}
 .mission{display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px dashed var(--line)}
 .mission:first-child{border-top:none}
@@ -52,6 +52,7 @@ h1,h2,h3,.jua{font-family:"Jua","Noto Sans KR",sans-serif;font-weight:400;letter
 /* chat */
 .chatbar{position:sticky;top:0;z-index:5;background:var(--cream);padding:6px 0 8px;border-bottom:1.5px solid var(--line);margin-bottom:10px}
 .chatbar .ttl{display:flex;align-items:center;gap:8px}
+.chatbar .chips{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.chatbar .chips .chip{white-space:nowrap;flex:none}
 .chatbar img{width:44px;height:44px;border-radius:10px;object-fit:cover}
 .msgs{display:flex;flex-direction:column;gap:10px;padding-bottom:12px}
 .msg{max-width:88%;padding:10px 14px;border-radius:18px;font-size:16px;position:relative}
