@@ -1,0 +1,754 @@
+/* 냥이 영어회화 — 프론트엔드 (GitHub Pages)
+ * 백엔드: Apps Script 웹 앱 (text/plain POST, 비밀번호 확인)
+ */
+(() => {
+'use strict';
+
+const API = 'https://script.google.com/macros/s/AKfycbynbhC9RDS5oTgbVjhnOQm69_8FocCBmzSaYEgHqUrf7Z8gomWt7EC_P_GaHY_ICBoavg/exec';
+const VERSION = 'MVP 1.0';
+const MAX_TURNS = 6, TWIST_TURN = 3, CONF_MIN = 0.7, REVIEW_BATCH = 8;
+
+/* ---------- 작은 도우미 ---------- */
+const $app = document.getElementById('app');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('nyang_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('nyang_' + k, JSON.stringify(v)); } catch (e) {} },
+  del(k) { try { localStorage.removeItem('nyang_' + k); } catch (e) {} }
+};
+function toast(msg, ms) {
+  const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
+  document.body.appendChild(t); setTimeout(() => t.remove(), ms || 2600);
+}
+const todayKST = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+
+/* ---------- 고양이 (오리지널 SVG) ---------- */
+function cat(size, opts) {
+  opts = opts || {};
+  const hat = document.body.classList.contains('xmas');
+  const mood = opts.mood || 'happy';
+  const eyes = mood === 'think'
+    ? '<path d="M37 52 q5 -4 10 0" stroke="#2B2420" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M63 52 q5 -4 10 0" stroke="#2B2420" stroke-width="3" fill="none" stroke-linecap="round"/>'
+    : '<ellipse cx="42" cy="53" rx="4.5" ry="5.5" fill="#2B2420"/><ellipse cx="68" cy="53" rx="4.5" ry="5.5" fill="#2B2420"/><circle cx="43.5" cy="51" r="1.5" fill="#fff"/><circle cx="69.5" cy="51" r="1.5" fill="#fff"/>';
+  return `<svg width="${size}" height="${size}" viewBox="0 0 110 110" aria-hidden="true" style="flex:none">
+    <path d="M18 40 L26 8 L46 28 Z" fill="#F0A060"/><path d="M92 40 L84 8 L64 28 Z" fill="#F0A060"/>
+    <path d="M25 33 L29 17 L39 28 Z" fill="#F7C9A6"/><path d="M85 33 L81 17 L71 28 Z" fill="#F7C9A6"/>
+    <ellipse cx="55" cy="60" rx="40" ry="35" fill="#F0A060"/>
+    <path d="M40 30 q15 -8 30 0" stroke="#D9843F" stroke-width="5" fill="none" stroke-linecap="round"/>
+    <ellipse cx="55" cy="72" rx="20" ry="14" fill="#FFF1E3"/>
+    ${eyes}
+    <path d="M51 64 L59 64 L55 69 Z" fill="#D9637A"/>
+    <path d="M55 69 q-5 6 -10 2 M55 69 q5 6 10 2" stroke="#2B2420" stroke-width="2" fill="none" stroke-linecap="round"/>
+    <path d="M20 62 L34 64 M20 70 L34 69 M90 62 L76 64 M90 70 L76 69" stroke="#2B2420" stroke-width="1.6" stroke-linecap="round"/>
+    <ellipse cx="33" cy="67" rx="5" ry="3" fill="#F49A8C" opacity=".55"/><ellipse cx="77" cy="67" rx="5" ry="3" fill="#F49A8C" opacity=".55"/>
+    ${hat ? '<path d="M30 30 Q55 -12 86 22 L80 30 Z" fill="#C0392B"/><rect x="26" y="26" width="58" height="9" rx="4.5" fill="#fff"/><circle cx="88" cy="20" r="6" fill="#fff"/>' : ''}
+  </svg>`;
+}
+function coach(msg, mood) { return `<div class="coach">${cat(64, { mood })}<div class="bubble">${msg}</div></div>`; }
+
+/* ---------- 설정 ---------- */
+const prefs = Object.assign({ hints: true, voice: '', rate: 0.95, xmas: 'auto' }, store.get('prefs', {}));
+function savePrefs() { store.set('prefs', prefs); applySkin(); }
+function applySkin() {
+  const dec = new Date().getMonth() === 11;
+  const on = prefs.xmas === 'on' || (prefs.xmas === 'auto' && dec);
+  document.body.classList.toggle('xmas', on);
+  const snow = document.getElementById('snow');
+  if (on && !snow.childElementCount) {
+    for (let i = 0; i < 18; i++) {
+      const f = document.createElement('i'); f.textContent = i % 3 ? '•' : '❄';
+      f.style.left = Math.random() * 100 + 'vw'; f.style.fontSize = (8 + Math.random() * 12) + 'px';
+      f.style.opacity = .5 + Math.random() * .5;
+      f.style.animationDuration = (8 + Math.random() * 10) + 's'; f.style.animationDelay = (-Math.random() * 15) + 's';
+      snow.appendChild(f);
+    }
+  }
+}
+
+/* ---------- 서버 ---------- */
+let pw = store.get('pw', '');
+async function api(action, body, timeoutMs) {
+  const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), timeoutMs || 45000);
+  try {
+    const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(Object.assign({ action, pw }, body || {})), signal: ctl.signal });
+    const j = await r.json();
+    if (!j.ok) {
+      if (j.error === 'auth') { store.del('pw'); pw = ''; go('login'); throw new Error('비밀번호가 맞지 않아요'); }
+      throw new Error(j.error || 'server');
+    }
+    return j.data;
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('응답이 너무 늦어요. 다시 시도해 주세요');
+    throw e;
+  } finally { clearTimeout(tm); }
+}
+
+/* ---------- 음성 ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const normLang = l => (l || '').replace('_', '-');
+let voices = [];
+function loadVoices() { voices = speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang)); }
+if ('speechSynthesis' in window) { loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
+function pickVoice() {
+  return voices.find(v => v.name === prefs.voice) || voices.find(v => normLang(v.lang) === 'en-US') || voices[0];
+}
+window._utt = null; window._rec = null;
+let speaking = false;
+function speak(text) {
+  return new Promise(res => {
+    if (!('speechSynthesis' in window) || !text) return res();
+    speechSynthesis.cancel(); speaking = true;
+    setTimeout(() => {
+      const u = new SpeechSynthesisUtterance(text); window._utt = u;
+      const v = pickVoice(); if (v) { u.voice = v; u.lang = normLang(v.lang); } else u.lang = 'en-US';
+      u.rate = Number(prefs.rate) || 0.95;
+      const done = () => { speaking = false; res(); };
+      u.onend = done; u.onerror = done;
+      speechSynthesis.speak(u);
+      setTimeout(() => { if (speaking && !speechSynthesis.speaking) done(); }, 1500 + text.length * 120);
+    }, 250);
+  });
+}
+let micReady = false;
+async function ensureMic() {
+  if (micReady) return;
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+    s.getTracks().forEach(t => t.stop()); micReady = true;
+  } catch (e) { throw new Error('마이크 권한이 필요해요. 주소창 옆 자물쇠에서 마이크를 허용해 주세요'); }
+}
+let listening = null;
+function listen() {
+  return new Promise(async (res, rej) => {
+    if (!SR) return rej(new Error('이 브라우저는 음성 인식을 지원하지 않아요. 키보드로 입력해 주세요'));
+    listening = { pending: true, stop() {} };
+    try { await ensureMic(); } catch (e) { listening = null; return rej(e); }
+    speechSynthesis.cancel();
+    await sleep(300);
+    const r = new SR(); window._rec = r;
+    r.lang = 'en-US'; r.interimResults = false; r.maxAlternatives = 1; r.continuous = false;
+    let got = null, err = null;
+    r.onresult = e => { const a = e.results[0][0]; got = { text: a.transcript.trim(), conf: a.confidence || 0 }; };
+    r.onerror = e => { err = e.error; };
+    r.onend = () => {
+      listening = null;
+      if (got && got.text) res(got);
+      else rej(new Error(err === 'not-allowed' ? '마이크가 막혀 있어요. 브라우저 설정에서 허용해 주세요'
+        : err === 'no-speech' || !err ? '잘 못 들었어요. 다시 말해 볼까요?' : '인식 오류: ' + err));
+    };
+    listening = r;
+    try { r.start(); } catch (e) { listening = null; rej(e); }
+  });
+}
+function stopListening() { if (listening) try { listening.stop(); } catch (e) {} }
+
+/* ---------- 상태 ---------- */
+let S = { screen: 'home', state: null };
+const played = () => store.get('played', {});   // { sceneId: 'YYYY-MM-DD' }
+function markPlayed(id) { const p = played(); p[id] = todayKST(); store.set('played', p); }
+
+function go(screen, arg) {
+  stopListening(); speechSynthesis.cancel();
+  S.screen = screen; S.arg = arg;
+  window.scrollTo(0, 0);
+  render();
+}
+function nav(active) {
+  return `<nav class="nav"><div class="nav-in">
+    <button class="${active === 'home' ? 'on' : ''}" data-go="home"><span class="i">🏠</span>홈</button>
+    <button class="${active === 'places' ? 'on' : ''}" data-go="places"><span class="i">🗺️</span>장면</button>
+    <button class="${active === 'notes' ? 'on' : ''}" data-go="notes"><span class="i">📒</span>오답노트</button>
+    <button class="${active === 'settings' ? 'on' : ''}" data-go="settings"><span class="i">⚙️</span>설정</button>
+  </div></nav>`;
+}
+function bindNav() { $app.querySelectorAll('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go)); }
+
+function render() {
+  if (!pw && S.screen !== 'login') S.screen = 'login';
+  const f = { login, home, places, intro, chat, summary, notes, review, level, settings }[S.screen] || home;
+  f(S.arg);
+}
+
+/* ---------- 로그인 ---------- */
+function login() {
+  $app.innerHTML = `
+    <div style="height:8vh"></div>
+    <div class="center">${cat(120)}</div>
+    <h1 class="center" style="font-size:30px;margin:8px 0 4px">냥이 영어회화</h1>
+    <p class="center muted">말하면서 배우는 구어체 영어</p>
+    <div class="card">
+      <input id="pwIn" class="field" type="password" placeholder="앱 비밀번호" autocomplete="current-password">
+      <button class="btn" id="pwGo">시작하기</button>
+      <div class="muted center" id="pwMsg"></div>
+    </div>`;
+  const go_ = async () => {
+    const v = document.getElementById('pwIn').value.trim(); if (!v) return;
+    pw = v; document.getElementById('pwMsg').textContent = '확인 중…';
+    try { S.state = await api('state'); store.set('pw', pw); go('home'); }
+    catch (e) { pw = ''; document.getElementById('pwMsg').textContent = e.message; }
+  };
+  document.getElementById('pwGo').onclick = go_;
+  document.getElementById('pwIn').onkeydown = e => { if (e.key === 'Enter') go_(); };
+}
+
+/* ---------- 홈 ---------- */
+function todaysScene() {
+  const p = played();
+  const fresh = SCENES.filter(s => !p[s.id]);
+  const pool = fresh.length ? fresh : SCENES.slice().sort((a, b) => String(p[a.id]).localeCompare(String(p[b.id])));
+  const d = Number(todayKST().replace(/-/g, ''));
+  return fresh.length ? pool[d % pool.length] : pool[0];
+}
+async function home() {
+  const st = S.state;
+  const sc = todaysScene();
+  const streak = st ? st.streakNow : '–';
+  const shields = st ? (Number(st.profile.shields) || 0) : 0;
+  const due = st ? st.dueCount : 0;
+  let msg;
+  if (!st) msg = '불러오는 중이다냥…';
+  else if (!st.profile.level) msg = '처음이구나냥! 먼저 <b>3문장 레벨 테스트</b>로 난이도를 맞춰 볼까?';
+  else if (due > 0) msg = `복습할 표현이 <b>${due}개</b> 기다리고 있다냥. 잊기 전에 한 번 더!`;
+  else if (st.todaySessions > 0) msg = '오늘 목표 달성이다냥! 🎉 더 하고 싶으면 얼마든지.';
+  else msg = '오늘의 장면으로 10분만 말해 볼까냥?';
+  $app.innerHTML = `
+    <div class="top">${cat(40)}<h1>냥이 영어회화</h1>
+      <span class="pill" title="연속 학습일">🔥 ${streak}일</span>
+      <span class="pill" title="츄르 쉴드: 하루 빠져도 연속 기록을 지켜 줘요">🐟 ${shields}</span></div>
+    <div class="xbanner">🎄 메리 캣마스! 12월 한정 크리스마스 스킨</div>
+    ${coach(msg)}
+    ${st && !st.profile.level ? `<button class="btn teal" id="lvBtn">🎙️ 레벨 테스트 (3문장, 2분)</button>` : ''}
+    ${due > 0 ? `<button class="btn" id="rvBtn">📒 오늘의 복습 ${due}개</button>` : ''}
+    <h2 style="margin:18px 0 8px;font-size:20px">오늘의 장면</h2>
+    <button class="tile" id="todayBtn" style="width:100%;aspect-ratio:16/9">
+      <img src="${sc.img}" alt=""><span class="lbl" style="font-size:17px">${sc.emoji} ${esc(sc.title)}</span>
+      <span class="credit">Photo: Pexels</span></button>
+    <button class="btn ghost" data-go="places">🗺️ 다른 장소 고르기 (${SCENES.length}곳)</button>
+    ${st ? `<p class="muted center">함께한 날 ${st.activeDays}일 · 저장한 표현 ${st.notesTotal}개 · 졸업 ${st.graduated}개</p>` : ''}
+    ${nav('home')}`;
+  bindNav();
+  document.getElementById('todayBtn').onclick = () => go('intro', sc.id);
+  const lv = document.getElementById('lvBtn'); if (lv) lv.onclick = () => go('level');
+  const rv = document.getElementById('rvBtn'); if (rv) rv.onclick = () => go('review');
+  if (!S.state || S.stateAge < Date.now() - 60000) {
+    try { S.state = await api('state'); S.stateAge = Date.now(); if (S.screen === 'home') home(); }
+    catch (e) { toast(e.message); }
+  }
+}
+
+/* ---------- 장소 목록 ---------- */
+function places() {
+  const p = played();
+  $app.innerHTML = `
+    <div class="top"><h1>🗺️ 장면 고르기</h1></div>
+    <p class="muted" style="margin-top:-6px">사진을 누르면 그 장소로 들어가요. 상대역은 매번 조금씩 다르게 반응해요.</p>
+    <div class="grid">${SCENES.map(s => `
+      <button class="tile" data-id="${s.id}"><img src="${s.img}" alt="" loading="lazy">
+        ${p[s.id] ? '<span class="done">✓ 해봄</span>' : ''}
+        <span class="lbl">${s.emoji} ${esc(s.title)}</span></button>`).join('')}</div>
+    <p class="muted center" style="font-size:12px">Photos: Pexels</p>
+    ${nav('places')}`;
+  bindNav();
+  $app.querySelectorAll('[data-id]').forEach(b => b.onclick = () => go('intro', b.dataset.id));
+}
+
+/* ---------- 장면 소개 ---------- */
+const charName = sc => sc.character.split(',')[0].trim();
+function intro(id) {
+  const sc = SCENES.find(s => s.id === id) || SCENES[0];
+  $app.innerHTML = `
+    <div class="top"><button class="side" id="back">←</button><h1 style="font-size:20px">${sc.emoji} ${esc(sc.title)}</h1></div>
+    <div class="hero"><img src="${sc.img}" alt=""><span class="credit">Photo: Pexels</span></div>
+    <div class="card">
+      <div style="font-size:16px">${esc(sc.scene_ko)}</div>
+      <p class="muted" style="margin:8px 0 0">🙋 나의 역할: <b style="color:var(--ink)">${esc(sc.role_ko)}</b> · 상대: <b style="color:var(--ink)">${esc(charName(sc))}</b></p>
+    </div>
+    <div class="card">
+      <h3 style="margin:0 0 6px">🎯 오늘 써 볼 표현</h3>
+      ${sc.missions.map((m, i) => `<div class="mission"><button class="icon-btn" data-say="${i}">🔊</button>
+        <div><div class="en">${esc(m.en)}</div><div class="muted">${esc(m.ko)}</div></div></div>`).join('')}
+      <p class="muted" style="margin:8px 0 0">대화 중에 자연스럽게 쓰면 ✓ 표시가 돼요. 중간에 예상 못 한 일이 하나 생길 수도 있어요 😼</p>
+    </div>
+    <button class="btn" id="start">🎙️ 대화 시작</button>`;
+  document.getElementById('back').onclick = () => go('places');
+  $app.querySelectorAll('[data-say]').forEach(b => b.onclick = () => speak(sc.missions[b.dataset.say].en.replace(/~/g, 'something')));
+  document.getElementById('start').onclick = async () => {
+    try { await ensureMic(); } catch (e) { toast(e.message, 4000); }
+    go('chat', newConversation(sc));
+  };
+}
+
+/* ---------- 대화 ---------- */
+function newConversation(sc) {
+  return {
+    sc, started: Date.now(),
+    history: [{ role: 'user', content: '(Start the scene. Your opening line has already been said aloud.)' },
+              { role: 'assistant', content: JSON.stringify({ reply: sc.opening, verdict: 'ok', hint_ko: '', better: '', better_ko: '', mission_used: [], asr_suspect: false, save: [], twist_now: false, end: false }) }],
+    ui: [{ who: 'them', text: sc.opening }],
+    turns: 0, hints: 0, asrFlags: 0, words: 0,
+    missionsUsed: {}, saves: [], starred: [],
+    pendingHint: null, busy: false, ended: false, textMode: !SR, confirm: null
+  };
+}
+function chat(cv) {
+  if (!cv) return go('home');
+  S.cv = cv;
+  drawChat();
+  if (!cv.spokeOpening) { cv.spokeOpening = true; speakAndUnlock(cv.sc.opening); }
+}
+async function speakAndUnlock(text) {
+  const cv = S.cv; cv.busy = true; drawDock();
+  await speak(text);
+  cv.busy = false; drawDock();
+}
+function drawChat() {
+  const cv = S.cv, sc = cv.sc;
+  $app.innerHTML = `
+    <div class="chatbar">
+      <div class="ttl"><button class="side" id="exit" style="width:40px;height:40px">✕</button>
+        <img src="${sc.img}" alt=""><div style="flex:1"><div class="jua" style="font-size:17px">${esc(sc.title)}</div>
+        <div class="muted" style="font-size:12px">내 차례 ${Math.min(cv.turns + 1, MAX_TURNS)}/${MAX_TURNS} · 힌트 ${prefs.hints ? '켬' : '끔'}</div></div></div>
+      <div class="chips" style="margin-top:6px">${sc.missions.map(m => `<span class="chip ${cv.missionsUsed[m.en] ? 'on' : ''}">${cv.missionsUsed[m.en] ? '✓ ' : ''}${esc(m.en)}</span>`).join('')}</div>
+    </div>
+    <div class="msgs" id="msgs"></div>
+    <div id="dockHost"></div>`;
+  document.getElementById('exit').onclick = () => {
+    if (cv.turns === 0 || confirm('대화를 그만둘까요? 지금까지 내용으로 마무리해요.')) finishChat();
+  };
+  drawMsgs(); drawDock();
+}
+function drawMsgs() {
+  const cv = S.cv, box = document.getElementById('msgs'); if (!box) return;
+  const name = charName(cv.sc);
+  box.innerHTML = cv.ui.map((m, i) => {
+    if (m.who === 'them') return `<div class="msg them"><div class="who">${esc(name)}</div>${esc(m.text)}
+        ${m.ko ? `<div class="ko">${esc(m.ko)}</div>` : ''}
+        <div class="tools"><button class="icon-btn" data-replay="${i}">🔊</button><button class="icon-btn" data-tr="${i}">🌐 뜻</button>
+        <button class="icon-btn" data-star="${i}">${m.starred ? '⭐' : '☆'} 저장</button></div></div>`;
+    if (m.who === 'me') return `<div class="msg me ${m.struck ? 'struck' : ''}">${esc(m.text)}
+        ${m.canAsr && !m.struck ? `<div class="tools"><button class="icon-btn" data-asr="${i}">🎤 인식 오류</button></div>` : ''}</div>`;
+    if (m.who === 'fb') return fbHtml(m, i);
+    if (m.who === 'sys') return `<div class="muted center" style="font-size:13px">${m.html}</div>`;
+    return '';
+  }).join('') + (cv.busy === 'think' ? `<div class="typing">${cat(34, { mood: 'think' })}<span class="dots"><span></span><span></span><span></span></span> ${esc(name)}가 생각 중…</div>` : '');
+  box.querySelectorAll('[data-replay]').forEach(b => b.onclick = () => speak(cv.ui[b.dataset.replay].text));
+  box.querySelectorAll('[data-tr]').forEach(b => b.onclick = () => translateMsg(+b.dataset.tr));
+  box.querySelectorAll('[data-star]').forEach(b => b.onclick = () => {
+    const m = cv.ui[b.dataset.star]; m.starred = !m.starred; drawMsgs();
+    toast(m.starred ? '마무리할 때 오답노트에 넣을게요' : '저장 취소');
+  });
+  box.querySelectorAll('[data-asr]').forEach(b => b.onclick = () => asrUndo(+b.dataset.asr));
+  box.querySelectorAll('[data-fbsay]').forEach(b => b.onclick = () => speak(b.dataset.fbsay));
+  box.querySelectorAll('[data-fbstar]').forEach(b => b.onclick = () => {
+    const m = cv.ui[b.dataset.fbstar]; m.starred = !m.starred; drawMsgs();
+  });
+  box.querySelectorAll('[data-retry]').forEach(b => b.onclick = () => { toast('힌트를 떠올리며 다시 말해 보세요'); });
+  box.querySelectorAll('[data-skip]').forEach(b => b.onclick = () => skipHint());
+  setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }), 30);
+}
+function fbHtml(m, i) {
+  if (m.kind === 'ok') return `<div class="fb ok">✅ 좋아요!${m.better ? ` 이렇게 말해도 자연스러워요:<b class="en">${esc(m.better)}</b>${m.better_ko ? `<span class="muted">${esc(m.better_ko)}</span>` : ''}
+      <div class="tools"><button class="icon-btn" data-fbsay="${esc(m.better)}">🔊</button><button class="icon-btn" data-fbstar="${i}">${m.starred ? '⭐' : '☆'} 저장</button></div>` : ''}</div>`;
+  if (m.kind === 'hint') return `<div class="fb hint">💡 ${esc(m.hint_ko)}
+      ${m.active ? `<div class="tools"><button class="icon-btn" data-retry="1">🎙️ 아래 마이크로 다시 말하기</button><button class="icon-btn" data-skip="1">그냥 넘어가기</button></div>` : ''}</div>`;
+  return `<div class="fb fix">✏️ 이렇게 말하면 자연스러워요<b class="en">${esc(m.better)}</b>${m.better_ko ? `<span class="muted">${esc(m.better_ko)}</span>` : ''}
+      <div class="tools"><button class="icon-btn" data-fbsay="${esc(m.better)}">🔊</button><button class="icon-btn" data-fbstar="${i}">${m.starred ? '⭐' : '☆'} 저장</button></div></div>`;
+}
+function drawDock() {
+  const cv = S.cv, host = document.getElementById('dockHost'); if (!host || !cv) return;
+  if (cv.ended) {
+    host.innerHTML = `<div class="dock"><div class="dock-in"><button class="btn" id="fin">🐾 마무리하고 표현 저장하기</button></div></div>`;
+    document.getElementById('fin').onclick = finishChat; return;
+  }
+  const disabled = !!cv.busy;
+  const label = cv.busy === 'think' ? '생각 중…' : cv.busy ? '듣는 중이에요 (상대 말)…' : listening ? '말하는 중… 끝나면 다시 눌러요' : cv.pendingHint ? '힌트를 보고 다시 말해 보세요' : '눌러서 영어로 말하기';
+  host.innerHTML = `<div class="dock"><div class="dock-in">
+    ${cv.confirm ? `<div class="confirm"><div class="muted">이렇게 말한 거 맞아요?</div><b>${esc(cv.confirm.text)}</b>
+      <div><button class="btn small" id="cfYes">맞아요</button><button class="btn small ghost" id="cfNo">다시 말하기</button></div></div>` : ''}
+    <div class="row" style="justify-content:center;gap:18px">
+      <button class="side" id="kb" title="키보드로 입력">⌨️</button>
+      <button class="mic ${listening ? 'live' : ''}" id="mic" ${disabled ? 'disabled' : ''}>🎙️</button>
+      <button class="side" id="endBtn" title="대화 끝내기">🏁</button>
+    </div>
+    <div class="center muted" style="margin-top:4px">${label}</div>
+    ${cv.textMode ? `<div class="textin"><input id="tx" placeholder="영어로 입력" autocomplete="off" autocapitalize="sentences"><button class="btn small" id="txGo" ${disabled ? 'disabled' : ''}>보내기</button></div>` : ''}
+  </div></div>`;
+  document.getElementById('mic').onclick = onMic;
+  document.getElementById('kb').onclick = () => { cv.textMode = !cv.textMode; drawDock(); const t = document.getElementById('tx'); if (t) t.focus(); };
+  document.getElementById('endBtn').onclick = () => { if (cv.turns === 0 || confirm('여기서 대화를 마무리할까요?')) finishChat(); };
+  if (cv.confirm) {
+    document.getElementById('cfYes').onclick = () => { const t = cv.confirm.text; cv.confirm = null; sendLine(t); };
+    document.getElementById('cfNo').onclick = () => { cv.confirm = null; onMic(); };
+  }
+  const tx = document.getElementById('tx');
+  if (tx) {
+    const send = () => { const v = tx.value.trim(); if (v && !cv.busy) sendLine(v); };
+    document.getElementById('txGo').onclick = send;
+    tx.onkeydown = e => { if (e.key === 'Enter') send(); };
+  }
+}
+async function onMic() {
+  const cv = S.cv; if (cv.busy) return;
+  if (listening) { stopListening(); return; }
+  cv.confirm = null;
+  const p = listen(); drawDock();
+  try {
+    const r = await p;
+    if (r.conf > 0 && r.conf < CONF_MIN) { cv.confirm = r; drawDock(); return; }
+    drawDock(); sendLine(r.text);
+  } catch (e) { drawDock(); toast(e.message); }
+}
+async function sendLine(text) {
+  const cv = S.cv; if (cv.busy) return;
+  const isRetry = !!cv.pendingHint;
+  if (cv.pendingHint) { cv.pendingHint.fb.active = false; cv.pendingHint = null; }
+  cv.ui.push({ who: 'me', text, canAsr: true });
+  cv.ui.forEach((m, i) => { if (m.who === 'me' && i < cv.ui.length - 1) m.canAsr = false; });
+  cv.history.push({ role: 'user', content: text });
+  cv.words += text.split(/\s+/).filter(Boolean).length;
+  cv.busy = 'think'; drawMsgs(); drawDock();
+  let d;
+  try {
+    d = await api('chat', { scene: Object.assign({}, cv.sc, { maxTurns: MAX_TURNS, twistTurn: TWIST_TURN }),
+      history: cv.history, hintsOn: prefs.hints, isRetry });
+  } catch (e) {
+    cv.history.pop(); cv.ui.pop(); cv.busy = false; drawMsgs(); drawDock();
+    toast('연결이 잠깐 끊겼어요: ' + e.message, 3500); return;
+  }
+  cv.sc.missions.forEach(m => {
+    if (missionHit(m.en, text) || (d.mission_used || []).some(u => norm(u) === norm(m.en) || missionHit(m.en, u))) cv.missionsUsed[m.en] = true;
+  });
+  (d.save || []).forEach(s => { if (s && s.expression && !cv.saves.find(x => norm(x.expression) === norm(s.expression))) cv.saves.push(Object.assign({ said: text }, s)); });
+
+  if (d.verdict === 'hint' && prefs.hints && !isRetry && d.hint_ko) {
+    cv.hints++;
+    const fb = { who: 'fb', kind: 'hint', hint_ko: d.hint_ko, active: true };
+    cv.ui.push(fb);
+    cv.history.pop();                    // 다시 말할 때까지 상대 대답은 보류
+    cv.pendingHint = { fb, d, text };
+    cv.busy = false; drawMsgs(); drawDock();
+    return;
+  }
+  applyReply(d, text);
+}
+function skipHint() {
+  const cv = S.cv, ph = cv.pendingHint; if (!ph) return;
+  ph.fb.active = false; cv.pendingHint = null;
+  cv.history.push({ role: 'user', content: ph.text });
+  const d = ph.d;
+  if (d.better) cv.ui.push({ who: 'fb', kind: 'fix', better: d.better, better_ko: d.better_ko });
+  applyReply(Object.assign({}, d, { verdict: 'skip' }), ph.text);
+}
+async function applyReply(d, said) {
+  const cv = S.cv;
+  if (d.verdict === 'ok') cv.ui.push({ who: 'fb', kind: 'ok', better: d.better && norm(d.better) !== norm(said) ? d.better : '', better_ko: d.better_ko, said });
+  else if (d.verdict === 'fix' || d.verdict === 'hint') cv.ui.push({ who: 'fb', kind: 'fix', better: d.better || said, better_ko: d.better_ko, said });
+  if (d.asr_suspect) cv.ui.push({ who: 'sys', html: '🎤 인식이 이상했다면 내 말풍선의 <b>인식 오류</b>를 눌러 다시 말해도 돼요' });
+  cv.history.push({ role: 'assistant', content: JSON.stringify(d) });
+  cv.turns++;
+  cv.ui.push({ who: 'them', text: d.reply || '…' });
+  if (d.end || cv.turns >= MAX_TURNS) cv.ended = true;
+  cv.busy = true; drawMsgs(); drawDock();
+  const t = document.querySelector('.chatbar .muted'); if (t) t.textContent = `내 차례 ${Math.min(cv.turns + 1, MAX_TURNS)}/${MAX_TURNS} · 힌트 ${prefs.hints ? '켬' : '끔'}`;
+  const chips = document.querySelector('.chatbar .chips');
+  if (chips) chips.innerHTML = cv.sc.missions.map(m => `<span class="chip ${cv.missionsUsed[m.en] ? 'on' : ''}">${cv.missionsUsed[m.en] ? '✓ ' : ''}${esc(m.en)}</span>`).join('');
+  await speak(d.reply);
+  cv.busy = false; drawDock();
+}
+function asrUndo(i) {
+  const cv = S.cv; if (cv.busy) return;
+  const m = cv.ui[i]; if (!m || m.who !== 'me') return;
+  m.struck = true; m.canAsr = false; cv.asrFlags++;
+  // 이 줄 이후(피드백·상대 대답)를 되돌리고 같은 차례를 다시
+  const after = cv.ui.slice(i + 1);
+  const hadReply = after.some(x => x.who === 'them');
+  cv.ui = cv.ui.slice(0, i + 1);
+  if (cv.pendingHint) { cv.pendingHint = null; }
+  else if (hadReply) { cv.history.splice(-2, 2); cv.turns = Math.max(0, cv.turns - 1); cv.ended = false; }
+  else { /* 힌트 대기 중이면 히스토리에 아직 없음 */ }
+  drawMsgs(); drawDock(); toast('다시 말해 주세요. 이 줄은 기록에서 뺐어요');
+}
+async function translateMsg(i) {
+  const cv = S.cv, m = cv.ui[i]; if (!m || m.ko) return;
+  m.ko = '번역 중…'; drawMsgs();
+  try { m.ko = (await api('translate', { text: m.text })).ko; } catch (e) { m.ko = ''; toast(e.message); }
+  drawMsgs();
+}
+function missionHit(tpl, said) {
+  const parts = norm(tpl).split('~').map(x => x.trim()).filter(x => x.length > 1);
+  const t = ' ' + norm(said) + ' ';
+  return parts.length > 0 && parts.every(p => t.includes(' ' + p + ' ') || t.includes(' ' + p) );
+}
+const norm = s => String(s || '').toLowerCase().replace(/[^a-z' ~]/g, ' ').replace(/\s+/g, ' ').trim();
+
+/* ---------- 마무리 ---------- */
+function finishChat() {
+  const cv = S.cv; stopListening(); speechSynthesis.cancel();
+  cv.ended = true;
+  const items = [];
+  const push = (it, checked) => { if (!it.expression || items.find(x => norm(x.expression) === norm(it.expression))) return; items.push(Object.assign({ checked }, it)); };
+  cv.ui.forEach(m => {
+    if (m.who === 'fb' && m.kind === 'fix' && m.better) push({ expression: m.better, meaning: m.better_ko || '', type: 'fix', said: m.said || '' }, true);
+    if (m.who === 'fb' && m.starred && m.better) push({ expression: m.better, meaning: m.better_ko || '', type: 'fix', said: m.said || '' }, true);
+    if (m.who === 'them' && m.starred) push({ expression: m.text, meaning: m.ko || '', type: 'line' }, true);
+  });
+  cv.saves.forEach(s => push({ expression: s.expression, meaning: s.meaning_ko || '', type: s.type || 'word', said: s.said || '' }, s.type !== 'word'));
+  cv.sc.missions.forEach(m => { if (!cv.missionsUsed[m.en]) push({ expression: m.en, meaning: m.ko, type: 'mission' }, cv.turns > 0); });
+  cv.saveItems = items;
+  go('summary', cv);
+}
+function summary(cv) {
+  if (!cv) return go('home');
+  const used = cv.sc.missions.filter(m => cv.missionsUsed[m.en]).length;
+  const mins = Math.max(1, Math.round((Date.now() - cv.started) / 60000));
+  $app.innerHTML = `
+    ${coach(cv.turns ? `수고했다냥! <b>${cv.turns}번</b> 말했고, 미션 표현 <b>${used}/${cv.sc.missions.length}</b>개를 썼어.` : '이번엔 연습만 했다냥. 다음엔 한마디라도 해 보자!', 'happy')}
+    <div class="card">
+      <h3 style="margin:0 0 4px">📒 오답노트에 넣을 표현</h3>
+      <p class="muted" style="margin:0 0 6px">체크한 것만 저장돼요. 1·3·5·14·30일 뒤에 다시 물어볼게요.</p>
+      ${cv.saveItems.length ? cv.saveItems.map((it, i) => `<label class="check"><input type="checkbox" data-i="${i}" ${it.checked ? 'checked' : ''}>
+        <div><div style="font-weight:700">${esc(it.expression)}</div>
+        <div class="muted">${esc(it.meaning)}${it.type === 'mission' ? ' · 이번에 못 쓴 미션' : it.type === 'fix' ? ' · 고친 문장' : ''}</div></div></label>`).join('')
+        : '<p class="muted">이번엔 고칠 게 없었어요. 완벽했다냥!</p>'}
+    </div>
+    <button class="btn" id="saveGo">저장하고 마치기</button>
+    <div class="muted center">${mins}분 · 힌트 ${cv.hints}번${cv.asrFlags ? ` · 인식 오류 ${cv.asrFlags}번` : ''}</div>`;
+  $app.querySelectorAll('[data-i]').forEach(c => c.onchange = () => { cv.saveItems[c.dataset.i].checked = c.checked; });
+  document.getElementById('saveGo').onclick = async () => {
+    const b = document.getElementById('saveGo'); b.disabled = true; b.textContent = '저장 중…';
+    try {
+      const notes = cv.saveItems.filter(x => x.checked).map(x => ({ lang: 'en', type: x.type, expression: x.expression, meaning: x.meaning,
+        sceneId: cv.sc.id, sceneLine: '', said: x.said || '', better: x.type === 'fix' ? x.expression : '' }));
+      let added = 0;
+      if (notes.length) added = (await api('saveNotes', { notes })).added;
+      if (cv.turns === 0) { if (added) toast(`오답노트에 ${added}개 저장했어요`); return go('home'); }
+      const st = await api('endSession', { session: { lang: 'en', sceneId: cv.sc.id, turns: cv.turns, words: cv.words, hints: cv.hints,
+        missionUsed: Object.keys(cv.missionsUsed), skipped: cv.sc.missions.length - Object.keys(cv.missionsUsed).length, asrFlags: cv.asrFlags, minutes: mins } });
+      markPlayed(cv.sc.id); S.state = null;
+      $app.innerHTML = `<div style="height:6vh"></div><div class="center">${cat(120)}</div>
+        <div class="big">🔥 ${st.streak}일</div>
+        <p class="center">연속 학습 ${st.streak}일째다냥!${st.shields ? ` 츄르 쉴드 🐟 ${st.shields}개 보유 중.` : ''}</p>
+        <p class="center muted">${added ? `오답노트에 ${added}개 저장했어요. 내일 복습으로 다시 만나요.` : ''}</p>
+        <button class="btn" id="again">🗺️ 다른 장면 하기</button><button class="btn ghost" id="toHome">홈으로</button>`;
+      document.getElementById('again').onclick = () => go('places');
+      document.getElementById('toHome').onclick = () => go('home');
+    } catch (e) { b.disabled = false; b.textContent = '다시 시도'; toast(e.message, 3500); }
+  };
+}
+
+/* ---------- 오답노트 ---------- */
+async function notes(tab) {
+  tab = tab || 'all';
+  $app.innerHTML = `<div class="top"><h1>📒 오답노트</h1></div><div class="card center muted">불러오는 중…</div>${nav('notes')}`;
+  bindNav();
+  let items;
+  try { items = (await api('listNotes')).items; } catch (e) { toast(e.message); return; }
+  if (S.screen !== 'notes') return;
+  const today = todayKST();
+  const due = items.filter(n => n.status === 'active' && n.next_due && n.next_due <= today);
+  const list = tab === 'due' ? due : tab === 'grad' ? items.filter(n => n.status === 'graduated') : items.filter(n => n.status === 'active');
+  const dLabel = n => { if (n.status === 'graduated') return '🎓 졸업'; if (!n.next_due) return ''; const d = Math.round((new Date(n.next_due) - new Date(today)) / 864e5); return d <= 0 ? '오늘 복습' : `D-${d}`; };
+  $app.innerHTML = `
+    <div class="top"><h1>📒 오답노트</h1></div>
+    ${due.length ? `<button class="btn" id="rv">오늘 복습 시작 (${due.length}개)</button>` : '<p class="muted">오늘 복습할 표현은 없어요 🎉</p>'}
+    <div class="tabs"><button data-t="all" class="${tab === 'all' ? 'on' : ''}">공부 중</button><button data-t="due" class="${tab === 'due' ? 'on' : ''}">오늘</button><button data-t="grad" class="${tab === 'grad' ? 'on' : ''}">졸업</button></div>
+    <div class="card">${list.length ? list.map(n => `
+      <div class="note"><div class="row"><div style="flex:1"><div class="exp">${esc(n.expression)}</div>
+        <div class="muted">${esc(n.meaning)}</div>
+        ${n.said && n.type === 'fix' && n.said !== n.expression ? `<div class="muted" style="font-size:13px">내가 한 말: <s>${esc(n.said)}</s></div>` : ''}
+        <div class="row" style="margin-top:4px"><span class="stage">${[0, 1, 2, 3, 4].map(k => `<i class="${k < Number(n.stage) ? 'f' : ''}"></i>`).join('')}</span>
+          <span class="muted" style="font-size:13px">${dLabel(n)}</span></div></div>
+        <button class="icon-btn" data-say="${esc(n.expression)}">🔊</button><button class="icon-btn" data-del="${esc(n.id)}">🗑</button></div></div>`).join('')
+      : '<p class="muted center">아직 비어 있어요. 장면 대화를 하면 여기에 쌓여요.</p>'}</div>
+    ${nav('notes')}`;
+  bindNav();
+  const rv = document.getElementById('rv'); if (rv) rv.onclick = () => go('review');
+  $app.querySelectorAll('[data-t]').forEach(b => b.onclick = () => notes(b.dataset.t));
+  $app.querySelectorAll('[data-say]').forEach(b => b.onclick = () => speak(b.dataset.say.replace(/~/g, 'something')));
+  $app.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    if (!confirm('이 표현을 오답노트에서 뺄까요?')) return;
+    try { await api('deleteNote', { noteId: b.dataset.del }); toast('뺐어요'); notes(tab); } catch (e) { toast(e.message); }
+  });
+}
+
+/* ---------- 복습 ---------- */
+async function review() {
+  const R = S.rv = { offset: 0, done: 0, results: { perfect: 0, pass: 0, fail: 0 } };
+  await loadReviewBatch(R);
+}
+async function loadReviewBatch(R) {
+  $app.innerHTML = `<div class="top"><button class="side" id="back">←</button><h1>📒 복습</h1></div>${coach('문제 만드는 중이다냥…', 'think')}`;
+  document.getElementById('back').onclick = () => go('home');
+  let res;
+  try { res = await api('reviewItems', { limit: REVIEW_BATCH, offset: 0 }); } catch (e) { toast(e.message); return; }
+  R.total = res.total; R.items = res.items; R.idx = 0; R.prompts = {};
+  if (!R.items.length) { reviewDone(R); return; }
+  prefetchPrompt(R, 0); prefetchPrompt(R, 1);
+  showReviewItem(R);
+}
+function prefetchPrompt(R, i) {
+  const it = R.items[i]; if (!it || R.prompts[it.id]) return;
+  R.prompts[it.id] = api('reviewPrompt', { noteId: it.id }).catch(e => ({ error: e.message }));
+}
+async function showReviewItem(R) {
+  if (S.screen !== 'review') return;
+  const it = R.items[R.idx]; if (!it) return reviewDone(R);
+  prefetchPrompt(R, R.idx); prefetchPrompt(R, R.idx + 1);
+  $app.innerHTML = `<div class="top"><button class="side" id="back">←</button><h1>📒 복습 ${R.done + 1}/${Math.min(R.total, R.done + R.items.length - R.idx)}</h1></div>
+    ${coach('새 상황을 만드는 중이다냥…', 'think')}`;
+  document.getElementById('back').onclick = () => go('home');
+  const p = await R.prompts[it.id];
+  if (S.screen !== 'review') return;
+  if (!p || p.error) { toast('문제를 못 만들었어요: ' + (p && p.error)); R.idx++; return showReviewItem(R); }
+  const st = { answer: null };
+  const draw = () => {
+    $app.innerHTML = `<div class="top"><button class="side" id="back">←</button><h1>📒 복습 ${R.done + 1}/${R.done + R.items.length - R.idx}</h1></div>
+      <div class="card"><div class="muted">🎬 상황</div><div style="font-size:17px">${esc(p.situation_ko)}</div>
+        <div style="margin-top:10px;font-weight:700;color:var(--orange-d)">🗣 ${esc(p.ask_ko)}</div>
+        <details style="margin-top:8px"><summary class="muted">힌트 보기</summary><div style="margin-top:4px">뜻: ${esc(it.meaning || '')}<br>첫 단어: <b>${esc(String(it.expression).split(' ')[0])}…</b></div></details></div>
+      <div id="rvArea"></div>
+      <div class="dock"><div class="dock-in">
+        <div class="row" style="justify-content:center;gap:18px"><button class="side" id="kb">⌨️</button>
+        <button class="mic ${listening ? 'live' : ''}" id="mic">🎙️</button><button class="side" id="skip" title="모르겠어요">🤷</button></div>
+        <div class="center muted" style="margin-top:4px">${listening ? '말하는 중… 끝나면 다시 눌러요' : '영어로 말해서 답하기'}</div>
+        <div class="textin" id="tin" style="display:none"><input id="tx" placeholder="영어로 입력"><button class="btn small" id="txGo">보내기</button></div>
+      </div></div>`;
+    document.getElementById('back').onclick = () => go('home');
+    document.getElementById('kb').onclick = () => { const t = document.getElementById('tin'); t.style.display = t.style.display === 'none' ? 'flex' : 'none'; document.getElementById('tx').focus(); };
+    document.getElementById('txGo').onclick = () => { const v = document.getElementById('tx').value.trim(); if (v) confirmAnswer({ text: v, conf: 1 }); };
+    document.getElementById('skip').onclick = () => grade({ text: "(I don't know)", conf: 1 });
+    document.getElementById('mic').onclick = async () => {
+      if (listening) return stopListening();
+      const pr = listen(); draw();
+      try { confirmAnswer(await pr); } catch (e) { draw(); toast(e.message); }
+    };
+  };
+  const confirmAnswer = r => {
+    draw();
+    document.getElementById('rvArea').innerHTML = `<div class="confirm"><div class="muted">내 답</div><b>${esc(r.text)}</b>
+      <div><button class="btn small" id="ok">제출</button><button class="btn small ghost" id="re">다시 말하기</button></div></div>`;
+    document.getElementById('ok').onclick = () => grade(r);
+    document.getElementById('re').onclick = () => { draw(); document.getElementById('mic').click(); };
+  };
+  const grade = async r => {
+    document.getElementById('rvArea').innerHTML = `<div class="typing">${cat(34, { mood: 'think' })}<span class="dots"><span></span><span></span><span></span></span> 채점 중…</div>`;
+    let g;
+    try { g = await api('reviewGrade', { noteId: it.id, answer: r.text, confidence: r.conf, situation: p.situation_ko, model: p.model_answer, firstTry: true }); }
+    catch (e) { toast(e.message); draw(); return; }
+    R.results[g.result] = (R.results[g.result] || 0) + 1; R.done++; R.idx++;
+    const face = g.result === 'perfect' ? '🎉 완벽!' : g.result === 'pass' ? '👍 통과! 목표 표현을 넣으면 더 좋아요' : '💪 다음엔 꼭!';
+    const nextTxt = g.status === 'graduated' ? '🎓 이 표현은 졸업했어요!' : g.nextDue ? `다음 복습: ${g.nextDue}` : '';
+    $app.innerHTML = `<div class="top"><button class="side" id="back">←</button><h1>📒 복습</h1></div>
+      <div class="card"><div class="big" style="font-size:26px">${face}</div>
+        <div class="muted">내 답</div><div>${esc(r.text)}</div>
+        <div class="muted" style="margin-top:8px">목표 표현</div><div style="font-weight:700;font-size:18px">${esc(it.expression)}</div>
+        <div class="muted" style="margin-top:8px">모범 답</div><div class="row"><b style="flex:1">${esc(p.model_answer)}</b><button class="icon-btn" id="say">🔊</button></div>
+        ${g.comment_ko ? `<p style="margin:10px 0 0">🐱 ${esc(g.comment_ko)}</p>` : ''}
+        <p class="muted" style="margin:6px 0 0">${nextTxt}</p></div>
+      <button class="btn" id="next">다음 →</button>`;
+    document.getElementById('back').onclick = () => go('home');
+    document.getElementById('say').onclick = () => speak(p.model_answer);
+    document.getElementById('next').onclick = () => { if (R.idx >= R.items.length) reviewDone(R); else showReviewItem(R); };
+    speak(p.model_answer);
+  };
+  draw();
+}
+async function reviewDone(R) {
+  S.state = null;
+  const left = Math.max(0, (R.total || 0) - R.items.length);
+  const r = R.results;
+  $app.innerHTML = `<div style="height:5vh"></div>${coach(R.done ? `복습 ${R.done}개 끝! 🎉 완벽 ${r.perfect || 0} · 통과 ${r.pass || 0} · 다시 ${r.fail || 0}` : '오늘 복습할 표현이 없다냥! 🎉', 'happy')}
+    ${left > 0 ? `<button class="btn" id="more">더 하기 (남은 ${left}개)</button>` : ''}
+    <button class="btn ghost" id="home">홈으로</button>`;
+  const m = document.getElementById('more'); if (m) m.onclick = () => go('review');
+  document.getElementById('home').onclick = () => go('home');
+}
+
+/* ---------- 레벨 테스트 ---------- */
+const LEVEL_QS = [
+  { ko: '간단히 자기소개를 해 주세요. (이름, 하는 일, 좋아하는 것)', q: 'Tell me a little about yourself.' },
+  { ko: '지난 주말에 뭐 했는지 말해 주세요.', q: 'What did you do last weekend?' },
+  { ko: '카페에서 아이스 라테를 주문하면서, 우유를 두유로 바꿔 달라고 해 보세요.', q: 'Order an iced latte and ask to switch to soy milk.' }
+];
+function level() {
+  const L = S.lv = { i: 0, answers: [] };
+  const draw = (msg) => {
+    const q = LEVEL_QS[L.i];
+    $app.innerHTML = `<div class="top"><button class="side" id="back">←</button><h1>🎙️ 레벨 테스트 ${L.i + 1}/3</h1></div>
+      ${coach('정답은 없다냥. 아는 만큼 편하게 영어로 말해 봐!')}
+      <div class="card"><div style="font-size:18px;font-weight:700">${esc(q.ko)}</div><div class="muted">${esc(q.q)}</div>
+        ${msg || ''}</div>
+      <div class="row" style="justify-content:center;gap:18px;margin-top:10px">
+        <button class="mic ${listening ? 'live' : ''}" id="mic">🎙️</button></div>
+      <div class="center muted">${listening ? '말하는 중… 끝나면 다시 눌러요' : '눌러서 말하기'}</div>
+      <details style="margin-top:20px"><summary class="muted">테스트 없이 직접 고를래요</summary>
+        <div class="chips" style="margin-top:8px">${['초급1', '초급2', '초급3', '중급1', '중급2', '중급3'].map(l => `<button class="chip" data-lv="${l}">${l}</button>`).join('')}</div></details>`;
+    document.getElementById('back').onclick = () => go('home');
+    $app.querySelectorAll('[data-lv]').forEach(b => b.onclick = async () => {
+      try { await api('setLevel', { level: b.dataset.lv }); S.state = null; toast(b.dataset.lv + '로 설정했어요'); go('home'); } catch (e) { toast(e.message); }
+    });
+    document.getElementById('mic').onclick = async () => {
+      if (listening) return stopListening();
+      const pr = listen(); draw();
+      try {
+        const r = await pr;
+        draw(`<div class="confirm" style="margin-top:10px"><div class="muted">내 답</div><b>${esc(r.text)}</b>
+          <div><button class="btn small" id="ok">다음</button><button class="btn small ghost" id="re">다시</button></div></div>`);
+        document.getElementById('re').onclick = () => draw();
+        document.getElementById('ok').onclick = () => { L.answers.push({ q: q.q, a: r.text }); L.i++; if (L.i < LEVEL_QS.length) draw(); else finish(); };
+      } catch (e) { draw(); toast(e.message); }
+    };
+  };
+  const finish = async () => {
+    $app.innerHTML = `<div style="height:8vh"></div>${coach('듣고 있다냥… 레벨 계산 중!', 'think')}`;
+    try {
+      const r = await api('levelGrade', { answers: L.answers });
+      S.state = null;
+      $app.innerHTML = `<div style="height:5vh"></div><div class="center">${cat(110)}</div>
+        <div class="big jua">${esc(r.level)}</div>
+        <div class="card"><p style="margin:0">${esc(r.comment_ko || '')}</p>
+        ${(r.weak_tags_ko || []).length ? `<p class="muted" style="margin:8px 0 0">집중 포인트: ${r.weak_tags_ko.map(esc).join(', ')}</p>` : ''}</div>
+        <p class="muted center">이 레벨에 맞춰 상대역 말 속도와 단어를 조절할게요. 설정에서 다시 할 수 있어요.</p>
+        <button class="btn" id="h">시작하기</button>`;
+      document.getElementById('h').onclick = () => go('home');
+    } catch (e) { toast(e.message); go('home'); }
+  };
+  draw();
+}
+
+/* ---------- 설정 ---------- */
+function settings() {
+  const st = S.state;
+  $app.innerHTML = `<div class="top"><h1>⚙️ 설정</h1></div>
+    <div class="card">
+      <div class="set"><div>💡 힌트 먼저 주기<div class="muted">틀리면 바로 고쳐 주지 않고 힌트로 한 번 더 기회</div></div><input type="checkbox" id="hints" ${prefs.hints ? 'checked' : ''} style="width:24px;height:24px"></div>
+      <div class="set"><div>🔊 목소리</div><select id="voice">${voices.map(v => `<option value="${esc(v.name)}" ${pickVoice() === v ? 'selected' : ''}>${esc(v.name)} (${esc(normLang(v.lang))})</option>`).join('') || '<option>기본</option>'}</select></div>
+      <div class="set"><div>🐢 말하기 속도 <span id="rv">${prefs.rate}</span></div><input type="range" id="rate" min="0.7" max="1.1" step="0.05" value="${prefs.rate}"></div>
+      <div class="set"><div>🎄 크리스마스 스킨</div><select id="xmas"><option value="auto" ${prefs.xmas === 'auto' ? 'selected' : ''}>12월 자동</option><option value="on" ${prefs.xmas === 'on' ? 'selected' : ''}>항상</option><option value="off" ${prefs.xmas === 'off' ? 'selected' : ''}>끄기</option></select></div>
+      <div class="set"><div>🔈 목소리 들어보기</div><button class="icon-btn" id="test">▶︎</button></div>
+    </div>
+    <div class="card">
+      <div class="set"><div>현재 레벨</div><b>${esc(st && st.profile.level || '미정')}</b></div>
+      <div class="set"><div>레벨 다시 테스트</div><button class="icon-btn" id="lv">시작</button></div>
+      <div class="set"><div>로그아웃 (비밀번호 다시 입력)</div><button class="icon-btn" id="out">로그아웃</button></div>
+    </div>
+    <p class="muted center" style="font-size:12px">냥이 영어회화 ${VERSION} · 사진: Pexels · 대화: Claude<br><a href="test.html" style="color:var(--sub)">기기 테스트 페이지</a></p>
+    ${nav('settings')}`;
+  bindNav();
+  document.getElementById('hints').onchange = e => { prefs.hints = e.target.checked; savePrefs(); };
+  document.getElementById('voice').onchange = e => { prefs.voice = e.target.value; savePrefs(); speak("Hi! This is my voice."); };
+  document.getElementById('rate').oninput = e => { prefs.rate = Number(e.target.value); document.getElementById('rv').textContent = prefs.rate; };
+  document.getElementById('rate').onchange = () => { savePrefs(); speak("How does this speed sound?"); };
+  document.getElementById('xmas').onchange = e => { prefs.xmas = e.target.value; savePrefs(); settings(); };
+  document.getElementById('test').onclick = () => speak("Hey there! What can I get started for you?");
+  document.getElementById('lv').onclick = () => go('level');
+  document.getElementById('out').onclick = () => { store.del('pw'); pw = ''; go('login'); };
+}
+
+/* ---------- 시작 ---------- */
+applySkin();
+render();
+window.addEventListener('pageshow', () => { if ('speechSynthesis' in window) loadVoices(); });
+})();

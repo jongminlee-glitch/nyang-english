@@ -63,6 +63,10 @@ function doPost(e) {
       case 'reviewPrompt': return out_({ ok: true, data: reviewPrompt_(body.noteId) });
       case 'reviewGrade':  return out_({ ok: true, data: reviewGrade_(body) });
       case 'levelGrade':   return out_({ ok: true, data: levelGrade_(body.answers || []) });
+      case 'listNotes':    return out_({ ok: true, data: listNotes_() });
+      case 'deleteNote':   return out_({ ok: true, data: deleteNote_(body.noteId) });
+      case 'translate':    return out_({ ok: true, data: translate_(body.text || '') });
+      case 'setPrefs':     return out_({ ok: true, data: setPrefs_(body.prefs || {}) });
       default:             return out_({ ok: false, error: 'unknown_action' });
     }
   } catch (err) {
@@ -102,7 +106,9 @@ Return ONLY a JSON object, no prose. Keys:
 - "save": array of items worth saving to the review notebook: {"expression","meaning_ko","type"} where type is "fix" (corrected sentence), "mission" (mission expression not used yet near the end), or "word".
 - "twist_now": true if it is a good moment (around turn ${scene.twistTurn || 5}) to trigger the scene's twist.
 - "end": true if the conversation reached a natural end (around ${scene.maxTurns || 8} learner turns).
-Never be harsh. Never correct more than one thing in hint_ko.`,
+Never be harsh. Never correct more than one thing in hint_ko.
+If the learner's line is off-topic, Korean, or garbled (likely a speech-recognition error), stay in character, react naturally or ask them to say it again, set asr_suspect true when it looks like misrecognition, and still return the JSON.
+Your previous turns in the history are your earlier JSON outputs; always answer with the same JSON shape and nothing else.`,
       cache_control: { type: 'ephemeral' }
     },
     {
@@ -119,7 +125,8 @@ HINTS ENABLED: ${b.hintsOn === false ? 'no' : 'yes'}
 RETRY OF PREVIOUS HINT: ${b.isRetry ? 'yes' : 'no'}`
     }
   ];
-  const history = (b.history || []).slice(-16).map(m => ({ role: m.role, content: String(m.content) }));
+  const history = (b.history || []).slice(-16).map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content) }));
+  while (history.length && history[0].role !== 'user') history.shift();
   let res = claude_(MODEL_CHAT, system, history, 700);
   try { return parseJson_(res); } catch (e) {
     // 형식이 깨지면 한 번만 재시도 (원문은 진단용으로 보관)
@@ -217,6 +224,38 @@ function levelGrade_(answers) {
   return r;
 }
 
+/* ---------- 오답노트 목록 / 삭제 ---------- */
+function listNotes_() {
+  const rows = rows_('notes').filter(r => r.status !== 'deleted' && r.id);
+  rows.sort((a, b) => String(a.next_due || '9999').localeCompare(String(b.next_due || '9999')));
+  return { items: rows };
+}
+function deleteNote_(noteId) {
+  return withLock_(() => {
+    const idx = rowIndex_('notes', 'id', noteId);
+    if (idx < 0) throw new Error('note_not_found');
+    setCells_(sheet_('notes'), idx, { status: 'deleted' });
+    return { deleted: noteId };
+  });
+}
+
+/* ---------- 탭 번역 (가벼운 모델) ---------- */
+function translate_(text) {
+  const t = String(text).slice(0, 500);
+  if (!t) return { ko: '' };
+  const sys = [{ type: 'text', text: 'Translate the spoken English line into natural, casual Korean. Output only the Korean translation, nothing else.' }];
+  return { ko: claude_(MODEL_LIGHT, sys, [{ role: 'user', content: t }], 200).trim() };
+}
+
+/* ---------- 설정 저장 (허용된 키만) ---------- */
+function setPrefs_(prefs) {
+  const allow = ['hints_on', 'voice', 'rate', 'xmas'];
+  const o = {};
+  allow.forEach(k => { if (k in prefs) o[k] = String(prefs[k]); });
+  setProfile_(o);
+  return o;
+}
+
 /* ---------- 상태 ---------- */
 function getState_() {
   const p = getProfile_();
@@ -228,7 +267,10 @@ function getState_() {
     dueCount: due,
     notesTotal: notes.length,
     graduated: notes.filter(r => r.status === 'graduated').length,
-    activeDays: countActiveDays_()
+    activeDays: countActiveDays_(),
+    streakNow: streakNow_(p),
+    todaySessions: rows_('sessions').filter(r => r.date === today_()).length,
+    todayReviews: rows_('reviews').filter(r => r.date === today_()).length
   };
 }
 
@@ -246,6 +288,14 @@ function touchStreak_() {
   if (streak > 0 && streak % 7 === 0) shields = Math.min(2, shields + 1);
   setProfile_({ streak: streak, shields: shields, last_active: t });
   return { streak, shields };
+}
+function streakNow_(p) {
+  if (!p.last_active) return 0;
+  const gap = daysBetween_(p.last_active, today_());
+  const streak = Number(p.streak) || 0;
+  if (gap <= 1) return streak;
+  if (gap === 2 && (Number(p.shields) || 0) > 0) return streak;
+  return 0;
 }
 function countActiveDays_() {
   const set = {};
@@ -335,6 +385,15 @@ function parseJson_(t) {
 function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 
 /* ---------- 연결 확인용: 편집기에서 실행 ---------- */
+function testFlow() {
+  const scene = { title: 'Morning rush at a cafe', place: 'busy coffee shop', character: 'Maya, a rushed barista', goal: 'take the order fast', learnerRole: 'customer', missions: ['Can I get ~?'], twist: 'oat milk is sold out', maxTurns: 6, twistTurn: 3 };
+  const h = [{ role: 'user', content: '(Start the scene.)' }, { role: 'assistant', content: JSON.stringify({ reply: 'Hi! What can I get you?', verdict: 'ok' }) }, { role: 'user', content: 'I want a ice latte' }];
+  let t = Date.now(); Logger.log(JSON.stringify(chat_({ scene: scene, history: h, hintsOn: true })) + ' ' + (Date.now() - t) + 'ms');
+  t = Date.now(); Logger.log(JSON.stringify(chat_({ scene: scene, history: h.slice(0, 2).concat([{ role: 'user', content: 'the police' }]), hintsOn: true })) + ' ' + (Date.now() - t) + 'ms');
+  Logger.log(JSON.stringify(translate_('Oat milk is out, sorry. Want regular?')));
+  Logger.log(JSON.stringify(getState_()));
+  Logger.log(JSON.stringify(listNotes_()).slice(0, 300));
+}
 function testClaude() {
   const r = claude_(MODEL_LIGHT, [{ type: 'text', text: 'Reply with JSON {"ok":true,"msg":"hello"} only.' }], [{ role: 'user', content: 'ping' }], 50);
   Logger.log(r);
