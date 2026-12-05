@@ -69,7 +69,15 @@ function doPost(e) {
     return out_({ ok: false, error: String(err && err.message || err) });
   }
 }
-function doGet() { return out_({ ok: true, app: 'nyang-english', time: new Date().toISOString() }); }
+function doGet(e) {
+  const page = e && e.parameter && e.parameter.page;
+  if (page === 'test') {
+    return HtmlService.createHtmlOutputFromFile('test')
+      .setTitle('냥이 영어회화 기기 테스트')
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+  }
+  return out_({ ok: true, app: 'nyang-english', time: new Date().toISOString() });
+}
 
 /* ---------- 장면 대화 1턴: 상대 대사 + 피드백을 JSON 한 번에 ---------- */
 function chat_(b) {

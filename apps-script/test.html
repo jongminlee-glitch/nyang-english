@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>냥이 영어회화 · 1일차 기기 테스트</title>
+<style>
+  body{margin:0;font-family:system-ui,-apple-system,"Noto Sans KR",sans-serif;background:#FFF7EE;color:#2B2420}
+  main{max-width:560px;margin:0 auto;padding:20px}
+  h1{font-size:22px;margin:0 0 4px}
+  p.sub{margin:0 0 16px;color:#6B5E55;font-size:14px}
+  section{background:#fff;border:1.5px solid #EFE2D3;border-radius:16px;padding:16px;margin-bottom:14px}
+  h2{font-size:16px;margin:0 0 8px}
+  button{min-height:48px;padding:0 18px;border:none;border-radius:12px;background:#B4531A;color:#fff;font-size:15px;font-weight:700;margin:4px 6px 4px 0}
+  button.sec{background:#2F6F6C}
+  .out{margin-top:10px;font-size:14px;line-height:1.6;white-space:pre-wrap;background:#F9F2EA;border-radius:10px;padding:10px;min-height:22px}
+  .ok{color:#1F5653;font-weight:700}.ng{color:#A3261B;font-weight:700}
+  select{min-height:44px;font-size:14px;max-width:100%;margin:4px 0}
+  textarea{width:100%;box-sizing:border-box;min-height:80px;font-size:14px;border-radius:10px;border:1.5px solid #E0CDB8;padding:8px}
+</style>
+</head>
+<body>
+<main>
+  <h1>1일차 기기 테스트 <span style="font-size:13px;color:#6B5E55">v2</span></h1>
+  <p class="sub">갤럭시 폴드7 크롬에서 열고 ①→④ 순서로, 버튼은 한 번씩만 눌러 주세요(결과가 나올 때까지 기다리기). 마지막에 「결과 복사」를 눌러 붙여 주시면 됩니다.</p>
+
+  <section>
+    <h2>① 기본 지원 여부</h2>
+    <div class="out" id="env"></div>
+  </section>
+
+  <section>
+    <h2>② 마이크 + 영어 음성 인식</h2>
+    <button class="sec" id="micBtn">0. 마이크 권한 확인</button>
+    <button id="recBtn">눌러서 말하기</button>
+    <div class="sub" style="font-size:13px;color:#6B5E55">예: "I think you should make a move."</div>
+    <div class="out" id="rec"></div>
+  </section>
+
+  <section>
+    <h2>③ 영어 음성 출력(TTS)</h2>
+    <select id="voice"></select><br>
+    <button class="sec" id="ttsBtn">원어민 문장 듣기</button>
+    <div class="out" id="tts"></div>
+  </section>
+
+  <section>
+    <h2>④ 듣고 바로 대답하기 (출력 → 인식 연속)</h2>
+    <button id="chainBtn">시작</button>
+    <div class="out" id="chain"></div>
+  </section>
+
+  <section>
+    <h2>결과</h2>
+    <textarea id="log" readonly></textarea>
+    <button class="sec" id="copyBtn">결과 복사</button>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const logLines = [];
+function log(s){ logLines.push(s); $('log').value = logLines.join('\n'); }
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+window._rec = null; window._utt = null;
+const normLang = l => (l||'').replace('_','-');
+
+// ① environment
+(function(){
+  const lines = [
+    'UA: ' + navigator.userAgent,
+    '화면: ' + window.innerWidth + '×' + window.innerHeight,
+    '음성 인식(SpeechRecognition): ' + (SR ? '있음' : '없음'),
+    '음성 출력(speechSynthesis): ' + ('speechSynthesis' in window ? '있음' : '없음'),
+    '마이크 API(getUserMedia): ' + (navigator.mediaDevices && navigator.mediaDevices.getUserMedia ? '있음' : '없음'),
+    'iframe 안에서 실행: ' + (window.self !== window.top ? '예' : '아니오'),
+    '보안 연결(https): ' + (location.protocol === 'https:' ? '예' : '아니오')
+  ];
+  $('env').textContent = lines.join('\n');
+  lines.forEach(log);
+})();
+
+// ② recognition
+function recognizeOnce(outEl, label){
+  return new Promise(resolve => {
+    if(!SR){ outEl.innerHTML = '<span class="ng">이 브라우저는 음성 인식을 지원하지 않아요</span>'; log(label+': 미지원'); return resolve(null); }
+    if(window._rec){ try{ window._rec.abort(); }catch(e){} }
+    const r = new SR(); window._rec = r; r.lang = 'en-US'; r.continuous = false; r.interimResults = true; r.maxAlternatives = 3;
+    r.onstart = () => log(label+': 시작됨'); r.onaudiostart = () => log(label+': 마이크 소리 받는 중');
+    const t0 = performance.now(); let final = null, firstSound = null;
+    r.onsoundstart = () => { firstSound = performance.now(); };
+    r.onresult = e => {
+      const res = e.results[e.results.length-1];
+      const alts = Array.from(res).map(a => a.transcript + ' (' + (a.confidence||0).toFixed(2) + ')');
+      outEl.textContent = (res.isFinal ? '최종: ' : '듣는 중: ') + alts.join(' / ');
+      if(res.isFinal) final = { text: res[0].transcript, conf: res[0].confidence, alts };
+    };
+    r.onerror = e => { outEl.innerHTML = '<span class="ng">오류: ' + e.error + '</span>'; log(label+': 오류 ' + e.error); };
+    r.onend = () => {
+      const ms = Math.round(performance.now() - t0);
+      if(final){ outEl.innerHTML = '<span class="ok">성공</span> "' + final.text + '" · 신뢰도 ' + (final.conf||0).toFixed(2) + ' · ' + ms + 'ms'; log(label+': 성공 "' + final.text + '" conf=' + (final.conf||0).toFixed(2) + ' alts=' + final.alts.join(' | ') + ' ' + ms + 'ms'); }
+      else if(!outEl.querySelector('.ng')) { outEl.innerHTML = '<span class="ng">아무 말도 인식되지 않았어요</span>'; log(label+': 인식 없음'); }
+      resolve(final);
+    };
+    try { r.start(); outEl.textContent = '듣는 중… 영어로 말해 주세요'; } catch(err){ outEl.innerHTML = '<span class="ng">시작 실패: '+err.message+'</span>'; log(label+': 시작 실패 '+err.message); resolve(null); }
+  });
+}
+$('micBtn').onclick = async () => {
+  try { const st = await navigator.mediaDevices.getUserMedia({audio:true}); st.getTracks().forEach(t => t.stop()); $('rec').innerHTML = '<span class="ok">마이크 권한 허용됨</span>'; log('② 마이크 권한: 허용'); }
+  catch(e){ $('rec').innerHTML = '<span class="ng">마이크 권한 실패: ' + e.name + '</span>'; log('② 마이크 권한: 실패 ' + e.name); }
+};
+$('recBtn').onclick = () => recognizeOnce($('rec'), '② 인식');
+
+// ③ TTS
+let voices = [];
+function loadVoices(){
+  voices = speechSynthesis.getVoices().filter(v => v.lang && v.lang.toLowerCase().startsWith('en'));
+  $('voice').innerHTML = voices.map((v,i) => '<option value="'+i+'">'+v.name+' ('+v.lang+')'+(v.localService?' · 기기':' · 온라인')+'</option>').join('');
+  const us = voices.findIndex(v => normLang(v.lang) === 'en-US'); if(us >= 0) $('voice').value = us;
+  $('tts').textContent = '영어 목소리 ' + voices.length + '개';
+}
+if('speechSynthesis' in window){ loadVoices(); speechSynthesis.onvoiceschanged = () => { loadVoices(); log('③ 영어 목소리: ' + voices.map(v=>v.name+'/'+v.lang).join(', ')); }; }
+function speak(text){
+  return new Promise(resolve => {
+    const u = new SpeechSynthesisUtterance(text);
+    const v = voices[$('voice').value]; if(v){ u.voice = v; u.lang = normLang(v.lang); } else u.lang = 'en-US';
+    window._utt = u;
+    u.rate = 0.95; const t0 = performance.now();
+    u.onend = () => resolve(Math.round(performance.now()-t0));
+    u.onerror = e => { log('③ TTS 오류 ' + e.error); resolve(null); };
+    if(speechSynthesis.speaking || speechSynthesis.pending){ speechSynthesis.cancel(); setTimeout(() => speechSynthesis.speak(u), 250); } else speechSynthesis.speak(u);
+  });
+}
+$('ttsBtn').onclick = async () => {
+  const ms = await speak("Ugh, he's so sweet, but what if it gets weird at work? I can't stop overthinking it.");
+  $('tts').innerHTML = ms ? '<span class="ok">재생 완료</span> · ' + ms + 'ms · 목소리: ' + ($('voice').selectedOptions[0]||{}).text : '<span class="ng">재생 실패</span>';
+  log('③ TTS: ' + (ms ? '재생 ' + ms + 'ms, ' + ($('voice').selectedOptions[0]||{}).text : '실패'));
+};
+
+// ④ chain
+$('chainBtn').onclick = async () => {
+  $('chain').textContent = 'Maya가 말해요…';
+  await speak("So, what do you think? Should I tell him?");
+  await new Promise(r => setTimeout(r, 400));
+  const t = performance.now();
+  const res = await recognizeOnce($('chain'), '④ 연속');
+  log('④ 출력 끝→인식 종료까지 ' + Math.round(performance.now()-t) + 'ms, 결과 ' + (res ? '성공' : '실패'));
+};
+
+$('copyBtn').onclick = async () => {
+  try { await navigator.clipboard.writeText($('log').value); $('copyBtn').textContent = '복사됨'; }
+  catch(e){ $('log').select(); document.execCommand('copy'); $('copyBtn').textContent = '복사됨'; }
+};
+</script>
+</body>
+</html>
