@@ -420,7 +420,7 @@ async function sendLine(text) {
   cv.sc.missions.forEach(m => {
     if (missionHit(m.en, text) || (d.mission_used || []).some(u => norm(u) === norm(m.en) || missionHit(m.en, u))) cv.missionsUsed[m.en] = true;
   });
-  (d.save || []).forEach(s => { if (s && s.expression && !cv.saves.find(x => norm(x.expression) === norm(s.expression))) cv.saves.push(Object.assign({ said: text }, s)); });
+  if (!d.asr_suspect) (d.save || []).forEach(s => { if (s && s.expression && !cv.saves.find(x => norm(x.expression) === norm(s.expression))) cv.saves.push(Object.assign({ said: text }, s)); });
 
   if (d.verdict === 'hint' && prefs.hints && !isRetry && d.hint_ko) {
     cv.hints++;
@@ -443,7 +443,8 @@ function skipHint() {
 }
 async function applyReply(d, said) {
   const cv = S.cv;
-  if (d.verdict === 'ok') cv.ui.push({ who: 'fb', kind: 'ok', better: d.better && norm(d.better) !== norm(said) ? d.better : '', better_ko: d.better_ko, said });
+  if (d.asr_suspect) { /* 인식 오류로 보이면 문장 교정은 생략 */ }
+  else if (d.verdict === 'ok') cv.ui.push({ who: 'fb', kind: 'ok', better: d.better && norm(d.better) !== norm(said) ? d.better : '', better_ko: d.better_ko, said });
   else if (d.verdict === 'fix' || d.verdict === 'hint') cv.ui.push({ who: 'fb', kind: 'fix', better: d.better || said, better_ko: d.better_ko, said });
   if (d.asr_suspect) cv.ui.push({ who: 'sys', html: '🎤 인식이 이상했다면 내 말풍선의 <b>인식 오류</b>를 눌러 다시 말해도 돼요' });
   cv.history.push({ role: 'assistant', content: JSON.stringify(d) });
