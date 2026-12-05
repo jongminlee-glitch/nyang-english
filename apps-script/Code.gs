@@ -17,7 +17,7 @@ const PRICE = { // USD per 1M tokens (2026-12 기준)
 const STAGES = [1, 3, 5, 14, 30];      // 간격 반복 단계(일)
 const ALERT_USD = 40;                    // 월 추정 사용액 알림 기준(차단 없음)
 const TZ = 'Asia/Seoul';
-const SHEET_ID = '1mG8bbtonUq0KMY-c4IKk_0p3fIpdqW63DlxIF1aC2Iw'; // 냥이 영어회화 DB
+const SHEET_ID = '1wxKzSSXgLPoWuuPL-SLFbFcEGDAiO_2QlxBy6I4Y8Ug'; // 냥이 영어회화 DB
 function ss_() { return SpreadsheetApp.openById(SHEET_ID); }
 
 const SHEETS = {
