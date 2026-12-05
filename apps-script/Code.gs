@@ -1,0 +1,320 @@
+/**
+ * 냥이 영어회화 — 백엔드 (Google Apps Script 웹 앱, JSON API 전용)
+ * 화면(GitHub Pages)에서 text/plain POST로 호출합니다.
+ *
+ * 스크립트 속성(프로젝트 설정 › 스크립트 속성)에 넣을 값:
+ *   CLAUDE_API_KEY : Claude Console에서 만든 이 앱 전용 키
+ *   APP_PASSWORD   : 앱 접속 암호 (동휘님이 첫 화면에서 한 번 입력)
+ *   ALERT_EMAIL    : (선택) 월 사용액 알림 받을 메일. 비우면 스크립트 소유자 메일
+ */
+
+const MODEL_CHAT = 'claude-sonnet-5-5';
+const MODEL_LIGHT = 'claude-haiku-5-5';
+const PRICE = { // USD per 1M tokens (2026-12 기준)
+  'claude-sonnet-5-5': { in: 2.0, out: 10.0, cacheRead: 0.10, cacheWrite: 2.5 },
+  'claude-haiku-5-5': { in: 0.10, out: 0.50, cacheRead: 0.01, cacheWrite: 0.125 }
+};
+const STAGES = [1, 3, 5, 14, 30];      // 간격 반복 단계(일)
+const ALERT_USD = 40;                    // 월 추정 사용액 알림 기준(차단 없음)
+const TZ = 'Asia/Seoul';
+
+const SHEETS = {
+  profile:  ['key', 'value'],
+  notes:    ['id', 'lang', 'type', 'expression', 'meaning', 'scene_id', 'scene_line', 'said', 'better', 'stage', 'next_due', 'wrong_count', 'created', 'last_review', 'status'],
+  sessions: ['date', 'lang', 'scene_id', 'turns', 'words_spoken', 'hints', 'mission_used', 'skipped', 'asr_flags', 'minutes'],
+  reviews:  ['date', 'note_id', 'stage_before', 'result', 'answer', 'confidence', 'first_try'],
+  usage:    ['date', 'model', 'calls', 'input_tokens', 'output_tokens', 'cache_read', 'cache_write', 'usd']
+};
+
+/* ---------- 최초 1회 실행: 탭 만들기 ---------- */
+function setup() {
+  const ss = SpreadsheetApp.getActive();
+  Object.keys(SHEETS).forEach(name => {
+    let sh = ss.getSheetByName(name);
+    if (!sh) sh = ss.insertSheet(name);
+    if (sh.getLastRow() === 0) sh.appendRow(SHEETS[name]);
+    sh.setFrozenRows(1);
+  });
+  const first = ss.getSheets()[0];
+  if (first.getName() === '시트1' || first.getName() === 'Sheet1') {
+    if (first.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(first);
+  }
+  const p = getProfile_();
+  if (!p.start_date) setProfile_({ start_date: today_(), level: '', streak: 0, last_active: '', shields: 0, lang: 'en', theme: 'auto' });
+  SpreadsheetApp.getUi && Logger.log('setup 완료');
+}
+
+/* ---------- 라우터 ---------- */
+function doPost(e) {
+  let body = {};
+  try { body = JSON.parse(e.postData.contents || '{}'); } catch (err) { return out_({ ok: false, error: 'bad_json' }); }
+  const props = PropertiesService.getScriptProperties();
+  if (!body.pw || body.pw !== props.getProperty('APP_PASSWORD')) return out_({ ok: false, error: 'auth' });
+  try {
+    switch (body.action) {
+      case 'state':        return out_({ ok: true, data: getState_() });
+      case 'setLevel':     setProfile_({ level: String(body.level || '') }); return out_({ ok: true });
+      case 'chat':         return out_({ ok: true, data: chat_(body) });
+      case 'saveNotes':    return out_({ ok: true, data: saveNotes_(body.notes || []) });
+      case 'endSession':   return out_({ ok: true, data: endSession_(body.session || {}) });
+      case 'reviewItems':  return out_({ ok: true, data: reviewItems_(body.limit || 8, body.offset || 0) });
+      case 'reviewPrompt': return out_({ ok: true, data: reviewPrompt_(body.noteId) });
+      case 'reviewGrade':  return out_({ ok: true, data: reviewGrade_(body) });
+      case 'levelGrade':   return out_({ ok: true, data: levelGrade_(body.answers || []) });
+      default:             return out_({ ok: false, error: 'unknown_action' });
+    }
+  } catch (err) {
+    return out_({ ok: false, error: String(err && err.message || err) });
+  }
+}
+function doGet() { return out_({ ok: true, app: 'nyang-english', time: new Date().toISOString() }); }
+
+/* ---------- 장면 대화 1턴: 상대 대사 + 피드백을 JSON 한 번에 ---------- */
+function chat_(b) {
+  const scene = b.scene || {};
+  const level = getProfile_().level || '중급1';
+  const system = [
+    {
+      type: 'text',
+      text:
+`You are the scene engine of a spoken-English practice app for a Korean adult learner (level: ${level}).
+Return ONLY a JSON object, no prose. Keys:
+- "reply": the character's next line in natural, casual spoken American English (1-3 short sentences). Stay in character, have your own goals and feelings, do NOT end every line with a question.
+- "verdict": "ok" | "hint" | "fix"  — judge ONLY the learner's last line.
+   ok  = understandable and natural enough for this level.
+   hint = one clear error; give a hint so the learner self-corrects. Use only if this is the learner's first try at this line AND hints are enabled.
+   fix = give the natural version directly (after a failed retry, or hints disabled, or several errors).
+- "hint_ko": Korean hint (one error only, max 1 sentence, cat-coach tone ending with 냥 sometimes). Empty unless verdict=hint.
+- "better": a more natural way to say the learner's line (English). Always fill unless the line was already natural.
+- "better_ko": one-line Korean explanation of why "better" sounds more natural.
+- "mission_used": array of mission expressions the learner actually used in the last line.
+- "asr_suspect": true if the learner's line looks like a speech-recognition mistake rather than a learner error.
+- "save": array of items worth saving to the review notebook: {"expression","meaning_ko","type"} where type is "fix" (corrected sentence), "mission" (mission expression not used yet near the end), or "word".
+- "twist_now": true if it is a good moment (around turn ${scene.twistTurn || 5}) to trigger the scene's twist.
+- "end": true if the conversation reached a natural end (around ${scene.maxTurns || 8} learner turns).
+Never be harsh. Never correct more than one thing in hint_ko.`,
+      cache_control: { type: 'ephemeral' }
+    },
+    {
+      type: 'text',
+      text:
+`SCENE: ${scene.title || ''}
+PLACE: ${scene.place || ''}
+CHARACTER: ${scene.character || ''}
+CHARACTER GOAL: ${scene.goal || ''}
+LEARNER ROLE: ${scene.learnerRole || ''}
+MISSION EXPRESSIONS: ${(scene.missions || []).join(' | ')}
+TWIST: ${scene.twist || ''}
+HINTS ENABLED: ${b.hintsOn === false ? 'no' : 'yes'}
+RETRY OF PREVIOUS HINT: ${b.isRetry ? 'yes' : 'no'}`
+    }
+  ];
+  const history = (b.history || []).slice(-16).map(m => ({ role: m.role, content: String(m.content) }));
+  const res = claude_(MODEL_CHAT, system, history, 400);
+  return parseJson_(res);
+}
+
+/* ---------- 오답노트 저장 ---------- */
+function saveNotes_(items) {
+  return withLock_(() => {
+    const sh = sheet_('notes');
+    const now = today_();
+    const existing = sh.getLastRow() > 1 ? sh.getRange(2, 4, sh.getLastRow() - 1, 1).getValues().map(r => String(r[0]).toLowerCase()) : [];
+    let added = 0;
+    items.forEach(it => {
+      const exp = String(it.expression || '').trim();
+      if (!exp || existing.indexOf(exp.toLowerCase()) >= 0) return;
+      sh.appendRow([Utilities.getUuid().slice(0, 8), it.lang || 'en', it.type || 'word', exp, it.meaning || '', it.sceneId || '', it.sceneLine || '', it.said || '', it.better || '', 0, addDays_(now, STAGES[0]), 0, now, '', 'active']);
+      existing.push(exp.toLowerCase());
+      added++;
+    });
+    return { added };
+  });
+}
+
+/* ---------- 세션 종료: 기록 + 연속일 ---------- */
+function endSession_(s) {
+  return withLock_(() => {
+    sheet_('sessions').appendRow([today_(), s.lang || 'en', s.sceneId || '', s.turns || 0, s.words || 0, s.hints || 0, (s.missionUsed || []).join('|'), s.skipped || 0, s.asrFlags || 0, s.minutes || 0]);
+    return touchStreak_();
+  });
+}
+
+/* ---------- 복습 ---------- */
+function reviewItems_(limit, offset) {
+  const rows = rows_('notes').filter(r => r.status === 'active' && r.next_due && String(r.next_due) <= today_());
+  rows.sort((a, b) => String(a.next_due).localeCompare(String(b.next_due)));
+  return { total: rows.length, items: rows.slice(offset, offset + limit) };
+}
+
+function reviewPrompt_(noteId) {
+  const n = rows_('notes').find(r => r.id === noteId);
+  if (!n) throw new Error('note_not_found');
+  const sys = [{ type: 'text', text:
+`Create ONE new everyday situation (different from the original) where a Korean learner should naturally say the target English expression. Return ONLY JSON: {"situation_ko": "...(한국어 2문장 이내, 누가/어디서/무슨 상황)", "ask_ko": "...(무엇을 영어로 말해야 하는지 한 줄)", "model_answer": "...(natural spoken English using the expression)"}` }];
+  const msg = [{ role: 'user', content: `Target expression: ${n.expression}\nMeaning: ${n.meaning}\nOriginal line: ${n.scene_line}` }];
+  return Object.assign({ noteId: n.id, expression: n.expression }, parseJson_(claude_(MODEL_LIGHT, sys, msg, 300)));
+}
+
+function reviewGrade_(b) {
+  const n = rows_('notes').find(r => r.id === b.noteId);
+  if (!n) throw new Error('note_not_found');
+  let result;
+  if (b.asrError) {
+    result = { result: 'skip', comment_ko: '인식 오류로 기록하지 않았어요' };
+  } else {
+    const sys = [{ type: 'text', text:
+`Grade a Korean learner's spoken answer. Return ONLY JSON: {"result":"perfect"|"pass"|"fail","comment_ko":"한 줄 피드백","better":"natural version"}.
+perfect = meaning fits AND uses the target expression (or a natural variant). pass = meaning fits but target not used. fail = meaning does not fit or not understandable. Be lenient with small grammar slips and with likely speech-recognition errors.` }];
+    const msg = [{ role: 'user', content: `Target: ${n.expression}\nSituation: ${b.situation || ''}\nModel answer: ${b.model || ''}\nLearner said: ${b.answer || ''}` }];
+    result = parseJson_(claude_(MODEL_LIGHT, sys, msg, 250));
+  }
+  withLock_(() => {
+    if (result.result !== 'skip') {
+      const sh = sheet_('notes');
+      const idx = rowIndex_('notes', 'id', n.id);
+      let stage = Number(n.stage) || 0;
+      const before = stage;
+      if (result.result === 'perfect') stage = stage + 1;
+      else if (result.result === 'fail') stage = Math.max(0, stage - 1);
+      // pass: 같은 단계 유지
+      const status = stage >= STAGES.length ? 'graduated' : 'active';
+      const nextDue = status === 'graduated' ? '' : addDays_(today_(), STAGES[Math.min(stage, STAGES.length - 1)]);
+      const wrong = (Number(n.wrong_count) || 0) + (result.result === 'fail' ? 1 : 0);
+      setCells_(sh, idx, { stage: stage, next_due: nextDue, wrong_count: wrong, last_review: today_(), status: status });
+      sheet_('reviews').appendRow([today_(), n.id, before, result.result, b.answer || '', b.confidence || '', b.firstTry !== false]);
+      result.nextDue = nextDue; result.status = status;
+    }
+    result.streak = touchStreak_();
+  });
+  return result;
+}
+
+/* ---------- 레벨테스트(말하기 3문항) ---------- */
+function levelGrade_(answers) {
+  const sys = [{ type: 'text', text:
+`Estimate a Korean adult learner's spoken English level from 3 short spoken answers (speech-recognized text, may contain ASR errors). Levels: 초급1, 초급2, 초급3, 중급1, 중급2, 중급3. Return ONLY JSON: {"level":"...","weak_tags_ko":["시제","전치사",...max 3],"comment_ko":"한두 문장"}` }];
+  const msg = [{ role: 'user', content: answers.map((a, i) => `Q${i + 1}: ${a.q}\nA${i + 1}: ${a.a}`).join('\n\n') }];
+  const r = parseJson_(claude_(MODEL_CHAT, sys, msg, 300));
+  setProfile_({ level: r.level || '중급1', weak_tags: (r.weak_tags_ko || []).join('|') });
+  return r;
+}
+
+/* ---------- 상태 ---------- */
+function getState_() {
+  const p = getProfile_();
+  const notes = rows_('notes');
+  const due = notes.filter(r => r.status === 'active' && r.next_due && String(r.next_due) <= today_()).length;
+  return {
+    profile: p,
+    today: today_(),
+    dueCount: due,
+    notesTotal: notes.length,
+    graduated: notes.filter(r => r.status === 'graduated').length,
+    activeDays: countActiveDays_()
+  };
+}
+
+/* ---------- 연속 학습일 + 츄르 쉴드 ---------- */
+function touchStreak_() {
+  const p = getProfile_();
+  const t = today_();
+  if (p.last_active === t) return { streak: Number(p.streak) || 0, shields: Number(p.shields) || 0 };
+  let streak = Number(p.streak) || 0;
+  let shields = Number(p.shields) || 0;
+  const gap = p.last_active ? daysBetween_(p.last_active, t) : 1;
+  if (gap === 1) streak += 1;
+  else if (gap === 2 && shields > 0) { shields -= 1; streak += 1; }   // 하루 빠짐을 쉴드로 보호
+  else streak = 1;
+  if (streak > 0 && streak % 7 === 0) shields = Math.min(2, shields + 1);
+  setProfile_({ streak: streak, shields: shields, last_active: t });
+  return { streak, shields };
+}
+function countActiveDays_() {
+  const set = {};
+  rows_('sessions').forEach(r => set[r.date] = 1);
+  rows_('reviews').forEach(r => set[r.date] = 1);
+  return Object.keys(set).length;
+}
+
+/* ---------- Claude 호출 + 사용량 기록 ---------- */
+function claude_(model, system, messages, maxTokens) {
+  const key = PropertiesService.getScriptProperties().getProperty('CLAUDE_API_KEY');
+  if (!key) throw new Error('no_api_key');
+  const resp = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+    payload: JSON.stringify({ model: model, max_tokens: maxTokens, system: system, messages: messages }),
+    muteHttpExceptions: true
+  });
+  const code = resp.getResponseCode();
+  const j = JSON.parse(resp.getContentText());
+  if (code !== 200) throw new Error('claude_' + code + ': ' + (j.error && j.error.message || ''));
+  logUsage_(model, j.usage || {});
+  return (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
+}
+
+function logUsage_(model, u) {
+  const pr = PRICE[model] || PRICE[MODEL_CHAT];
+  const usd = ((u.input_tokens || 0) * pr.in + (u.output_tokens || 0) * pr.out +
+               (u.cache_read_input_tokens || 0) * pr.cacheRead + (u.cache_creation_input_tokens || 0) * pr.cacheWrite) / 1e6;
+  sheet_('usage').appendRow([today_(), model, 1, u.input_tokens || 0, u.output_tokens || 0, u.cache_read_input_tokens || 0, u.cache_creation_input_tokens || 0, Math.round(usd * 1e5) / 1e5]);
+  checkMonthlyAlert_();
+}
+
+function checkMonthlyAlert_() {
+  const props = PropertiesService.getScriptProperties();
+  const month = today_().slice(0, 7);
+  if (props.getProperty('ALERTED_' + month)) return;
+  const total = rows_('usage').filter(r => String(r.date).slice(0, 7) === month).reduce((s, r) => s + (Number(r.usd) || 0), 0);
+  if (total >= ALERT_USD) {
+    const to = props.getProperty('ALERT_EMAIL') || Session.getEffectiveUser().getEmail();
+    MailApp.sendEmail(to, '[냥이 영어회화] 이번 달 API 추정 사용액 $' + total.toFixed(2),
+      '이번 달 추정 사용액이 $' + ALERT_USD + '를 넘었습니다. 사용은 막지 않았습니다.\nMax 월 크레딧은 스피치 연습 앱과 공유됩니다. Console에서 잔액을 확인해 주세요.');
+    props.setProperty('ALERTED_' + month, '1');
+  }
+}
+
+/* ---------- 시트 도우미 ---------- */
+function sheet_(name) { return SpreadsheetApp.getActive().getSheetByName(name); }
+function rows_(name) {
+  const sh = sheet_(name); const v = sh.getDataRange().getValues();
+  const h = v.shift();
+  return v.map(r => { const o = {}; h.forEach((k, i) => o[k] = r[i] instanceof Date ? Utilities.formatDate(r[i], TZ, 'yyyy-MM-dd') : r[i]); return o; });
+}
+function rowIndex_(name, col, val) {
+  const sh = sheet_(name); const v = sh.getDataRange().getValues(); const c = v[0].indexOf(col);
+  for (let i = 1; i < v.length; i++) if (String(v[i][c]) === String(val)) return i + 1;
+  return -1;
+}
+function setCells_(sh, row, obj) {
+  const h = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  Object.keys(obj).forEach(k => { const c = h.indexOf(k); if (c >= 0) sh.getRange(row, c + 1).setValue(obj[k]); });
+}
+function getProfile_() {
+  const sh = sheet_('profile'); if (!sh || sh.getLastRow() < 2) return {};
+  const o = {}; sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach(r => o[r[0]] = r[1] instanceof Date ? Utilities.formatDate(r[1], TZ, 'yyyy-MM-dd') : r[1]);
+  return o;
+}
+function setProfile_(obj) {
+  const sh = sheet_('profile');
+  const keys = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().map(r => r[0]) : [];
+  Object.keys(obj).forEach(k => {
+    const i = keys.indexOf(k);
+    if (i >= 0) sh.getRange(i + 2, 2).setValue(obj[k]);
+    else { sh.appendRow([k, obj[k]]); keys.push(k); }
+  });
+}
+function withLock_(fn) { const l = LockService.getScriptLock(); l.waitLock(20000); try { return fn(); } finally { l.releaseLock(); } }
+function today_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'); }
+function addDays_(ymd, n) { const d = new Date(ymd + 'T00:00:00+09:00'); d.setDate(d.getDate() + n); return Utilities.formatDate(d, TZ, 'yyyy-MM-dd'); }
+function daysBetween_(a, b) { return Math.round((new Date(b + 'T00:00:00+09:00') - new Date(a + 'T00:00:00+09:00')) / 86400000); }
+function parseJson_(t) { const m = String(t).match(/\{[\s\S]*\}/); if (!m) throw new Error('bad_model_json'); return JSON.parse(m[0]); }
+function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+
+/* ---------- 연결 확인용: 편집기에서 실행 ---------- */
+function testClaude() {
+  const r = claude_(MODEL_LIGHT, [{ type: 'text', text: 'Reply with JSON {"ok":true,"msg":"hello"} only.' }], [{ role: 'user', content: 'ping' }], 50);
+  Logger.log(r);
+}
