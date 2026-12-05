@@ -21,8 +21,8 @@
 </head>
 <body>
 <main>
-  <h1>1일차 기기 테스트 <span style="font-size:13px;color:#6B5E55">v2</span></h1>
-  <p class="sub">갤럭시 폴드7 크롬에서 열고 ①→④ 순서로, 버튼은 한 번씩만 눌러 주세요(결과가 나올 때까지 기다리기). 마지막에 「결과 복사」를 눌러 붙여 주시면 됩니다.</p>
+  <h1>1일차 기기 테스트 <span style="font-size:13px;color:#6B5E55">v3</span></h1>
+  <p class="sub">갤럭시 폴드7 크롬에서 열고 ⑤만 해 주세요(①~④는 이미 통과). 비밀번호 넣고 ⑤-1 → ⑤-2 순서로, 버튼은 한 번씩만 눌러 주세요(결과가 나올 때까지 기다리기). 마지막에 「결과 복사」를 눌러 붙여 주시면 됩니다.</p>
 
   <section>
     <h2>① 기본 지원 여부</h2>
@@ -48,6 +48,15 @@
     <h2>④ 듣고 바로 대답하기 (출력 → 인식 연속)</h2>
     <button id="chainBtn">시작</button>
     <div class="out" id="chain"></div>
+  </section>
+
+  <section>
+    <h2>⑤ 서버 + Claude 연결 (실제 대화 1턴)</h2>
+    <input id="pw" type="password" placeholder="앱 비밀번호" style="width:100%;box-sizing:border-box;min-height:44px;font-size:15px;border:1.5px solid #E0CDB8;border-radius:10px;padding:8px;margin:4px 0">
+    <button class="sec" id="srvBtn">⑤-1 서버 연결 확인</button>
+    <button id="talkBtn">⑤-2 카페 점원과 한마디</button>
+    <div class="sub" style="font-size:13px;color:#6B5E55">점원이 먼저 말하면, 끝난 뒤 영어로 주문해 보세요. 예: "Can I get a iced latte?"</div>
+    <div class="out" id="srv"></div>
   </section>
 
   <section>
@@ -144,6 +153,50 @@ $('chainBtn').onclick = async () => {
   const t = performance.now();
   const res = await recognizeOnce($('chain'), '④ 연속');
   log('④ 출력 끝→인식 종료까지 ' + Math.round(performance.now()-t) + 'ms, 결과 ' + (res ? '성공' : '실패'));
+};
+
+
+const API='https://script.google.com/macros/s/AKfycbynbhC9RDS5oTgbVjhnOQm69_8FocCBmzSaYEgHqUrf7Z8gomWt7EC_P_GaHY_ICBoavg/exec';
+async function api(body){
+  body.pw=$('pw').value.trim();
+  const t0=Date.now();
+  const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)});
+  const j=await r.json(); j._ms=Date.now()-t0; return j;
+}
+function srvOut(s,cls){ $('srv').innerHTML += '<div class="'+(cls||'')+'">'+s.replace(/</g,'&lt;')+'</div>'; }
+$('srvBtn').onclick = async () => {
+  $('srv').innerHTML='';
+  try{
+    const j=await api({action:'state'});
+    if(j.ok){ srvOut('서버 연결 성공 ('+j._ms+'ms)','ok'); log('⑤-1 서버: 성공 '+j._ms+'ms'); }
+    else { srvOut('실패: '+j.error+(j.error==='auth'?' (비밀번호 확인)':''),'ng'); log('⑤-1 서버: 실패 '+j.error); }
+  }catch(e){ srvOut('오류: '+e,'ng'); log('⑤-1 서버: 오류 '+e); }
+};
+const SCENE={title:'Morning rush at a cafe',place:'busy coffee shop',character:'Sam, a friendly but rushed barista',goal:'take the order fast',learnerRole:'customer ordering a drink',missions:['Can I get ~?','for here or to go'],twist:'oat milk is sold out',maxTurns:4,twistTurn:3};
+const OPEN="Hey there! What can I get started for you?";
+function pickVoice(){ const v=voices[$('voice').value] || speechSynthesis.getVoices().find(v=>normLang(v.lang)==='en-US'); return v; }
+function say(text){ return new Promise(res=>{ speechSynthesis.cancel(); setTimeout(()=>{ const u=new SpeechSynthesisUtterance(text); window._utt=u; const v=pickVoice(); if(v){u.voice=v;u.lang=normLang(v.lang);} else u.lang='en-US'; u.onend=()=>res(); u.onerror=()=>res(); speechSynthesis.speak(u); },250); }); }
+function listen(){ return new Promise((res,rej)=>{ const r=new SR(); window._rec=r; r.lang='en-US'; r.interimResults=false; r.maxAlternatives=1; r.onresult=e=>res({text:e.results[0][0].transcript,conf:e.results[0][0].confidence}); r.onerror=e=>rej(e.error); r.onend=()=>setTimeout(()=>rej('no-result'),300); r.start(); }); }
+$('talkBtn').onclick = async () => {
+  $('srv').innerHTML='';
+  try{
+    srvOut('🧑‍🍳 Sam: '+OPEN); await say(OPEN);
+    await new Promise(r=>setTimeout(r,400));
+    srvOut('🎤 듣는 중… 말해 주세요');
+    const heard=await listen();
+    srvOut('🗣 나: '+heard.text+' ('+(heard.conf||0).toFixed(2)+')');
+    log('⑤-2 인식: "'+heard.text+'" '+(heard.conf||0).toFixed(2));
+    srvOut('⏳ Claude 생각 중…');
+    const j=await api({action:'chat',scene:SCENE,hintsOn:true,history:[{role:'user',content:'(scene starts) Barista: '+OPEN+'\nLearner: '+heard.text}]});
+    if(!j.ok){ srvOut('실패: '+j.error,'ng'); log('⑤-2 Claude: 실패 '+j.error); return; }
+    const d=j.data||{};
+    srvOut('🧑‍🍳 Sam: '+(d.reply||'(없음)'));
+    srvOut('판정: '+d.verdict+(d.hint_ko?' · 힌트: '+d.hint_ko:''), d.verdict==='ok'?'ok':'');
+    if(d.better) srvOut('더 자연스럽게: '+d.better+(d.better_ko?' — '+d.better_ko:''));
+    log('⑤-2 Claude: 성공 '+j._ms+'ms, verdict='+d.verdict+', better='+(d.better||'-'));
+    if(d.reply) await say(d.reply);
+    log('⑤-2 답변 음성: 재생 완료');
+  }catch(e){ srvOut('오류: '+e,'ng'); log('⑤-2 오류: '+e); }
 };
 
 $('copyBtn').onclick = async () => {
