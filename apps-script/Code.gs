@@ -17,6 +17,8 @@ const PRICE = { // USD per 1M tokens (2026-12 기준)
 const STAGES = [1, 3, 5, 14, 30];      // 간격 반복 단계(일)
 const ALERT_USD = 40;                    // 월 추정 사용액 알림 기준(차단 없음)
 const TZ = 'Asia/Seoul';
+const SHEET_ID = '1mG8bbtonUq0KMY-c4IKk_0p3fIpdqW63DlxIF1aC2Iw'; // 냥이 영어회화 DB
+function ss_() { return SpreadsheetApp.openById(SHEET_ID); }
 
 const SHEETS = {
   profile:  ['key', 'value'],
@@ -28,7 +30,7 @@ const SHEETS = {
 
 /* ---------- 최초 1회 실행: 탭 만들기 ---------- */
 function setup() {
-  const ss = SpreadsheetApp.getActive();
+  const ss = ss_();
   Object.keys(SHEETS).forEach(name => {
     let sh = ss.getSheetByName(name);
     if (!sh) sh = ss.insertSheet(name);
@@ -41,7 +43,7 @@ function setup() {
   }
   const p = getProfile_();
   if (!p.start_date) setProfile_({ start_date: today_(), level: '', streak: 0, last_active: '', shields: 0, lang: 'en', theme: 'auto' });
-  SpreadsheetApp.getUi && Logger.log('setup 완료');
+  Logger.log('setup 완료');
 }
 
 /* ---------- 라우터 ---------- */
@@ -277,7 +279,7 @@ function checkMonthlyAlert_() {
 }
 
 /* ---------- 시트 도우미 ---------- */
-function sheet_(name) { return SpreadsheetApp.getActive().getSheetByName(name); }
+function sheet_(name) { return ss_().getSheetByName(name); }
 function rows_(name) {
   const sh = sheet_(name); const v = sh.getDataRange().getValues();
   const h = v.shift();
