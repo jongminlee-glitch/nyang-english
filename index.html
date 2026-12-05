@@ -21,8 +21,8 @@
 </head>
 <body>
 <main>
-  <h1>1일차 기기 테스트</h1>
-  <p class="sub">갤럭시 폴드7 크롬에서 열고 ①→④ 순서로 눌러 주세요. 마지막에 「결과 복사」를 눌러 붙여 주시면 됩니다.</p>
+  <h1>1일차 기기 테스트 <span style="font-size:13px;color:#6B5E55">v2</span></h1>
+  <p class="sub">갤럭시 폴드7 크롬에서 열고 ①→④ 순서로, 버튼은 한 번씩만 눌러 주세요(결과가 나올 때까지 기다리기). 마지막에 「결과 복사」를 눌러 붙여 주시면 됩니다.</p>
 
   <section>
     <h2>① 기본 지원 여부</h2>
@@ -31,6 +31,7 @@
 
   <section>
     <h2>② 마이크 + 영어 음성 인식</h2>
+    <button class="sec" id="micBtn">0. 마이크 권한 확인</button>
     <button id="recBtn">눌러서 말하기</button>
     <div class="sub" style="font-size:13px;color:#6B5E55">예: "I think you should make a move."</div>
     <div class="out" id="rec"></div>
@@ -60,6 +61,8 @@ const $ = id => document.getElementById(id);
 const logLines = [];
 function log(s){ logLines.push(s); $('log').value = logLines.join('\n'); }
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+window._rec = null; window._utt = null;
+const normLang = l => (l||'').replace('_','-');
 
 // ① environment
 (function(){
@@ -80,7 +83,9 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 function recognizeOnce(outEl, label){
   return new Promise(resolve => {
     if(!SR){ outEl.innerHTML = '<span class="ng">이 브라우저는 음성 인식을 지원하지 않아요</span>'; log(label+': 미지원'); return resolve(null); }
-    const r = new SR(); r.lang = 'en-US'; r.interimResults = true; r.maxAlternatives = 3;
+    if(window._rec){ try{ window._rec.abort(); }catch(e){} }
+    const r = new SR(); window._rec = r; r.lang = 'en-US'; r.continuous = false; r.interimResults = true; r.maxAlternatives = 3;
+    r.onstart = () => log(label+': 시작됨'); r.onaudiostart = () => log(label+': 마이크 소리 받는 중');
     const t0 = performance.now(); let final = null, firstSound = null;
     r.onsoundstart = () => { firstSound = performance.now(); };
     r.onresult = e => {
@@ -99,6 +104,10 @@ function recognizeOnce(outEl, label){
     try { r.start(); outEl.textContent = '듣는 중… 영어로 말해 주세요'; } catch(err){ outEl.innerHTML = '<span class="ng">시작 실패: '+err.message+'</span>'; log(label+': 시작 실패 '+err.message); resolve(null); }
   });
 }
+$('micBtn').onclick = async () => {
+  try { const st = await navigator.mediaDevices.getUserMedia({audio:true}); st.getTracks().forEach(t => t.stop()); $('rec').innerHTML = '<span class="ok">마이크 권한 허용됨</span>'; log('② 마이크 권한: 허용'); }
+  catch(e){ $('rec').innerHTML = '<span class="ng">마이크 권한 실패: ' + e.name + '</span>'; log('② 마이크 권한: 실패 ' + e.name); }
+};
 $('recBtn').onclick = () => recognizeOnce($('rec'), '② 인식');
 
 // ③ TTS
@@ -106,18 +115,19 @@ let voices = [];
 function loadVoices(){
   voices = speechSynthesis.getVoices().filter(v => v.lang && v.lang.toLowerCase().startsWith('en'));
   $('voice').innerHTML = voices.map((v,i) => '<option value="'+i+'">'+v.name+' ('+v.lang+')'+(v.localService?' · 기기':' · 온라인')+'</option>').join('');
-  const us = voices.findIndex(v => v.lang === 'en-US'); if(us >= 0) $('voice').value = us;
+  const us = voices.findIndex(v => normLang(v.lang) === 'en-US'); if(us >= 0) $('voice').value = us;
   $('tts').textContent = '영어 목소리 ' + voices.length + '개';
 }
 if('speechSynthesis' in window){ loadVoices(); speechSynthesis.onvoiceschanged = () => { loadVoices(); log('③ 영어 목소리: ' + voices.map(v=>v.name+'/'+v.lang).join(', ')); }; }
 function speak(text){
   return new Promise(resolve => {
     const u = new SpeechSynthesisUtterance(text);
-    const v = voices[$('voice').value]; if(v){ u.voice = v; u.lang = v.lang; } else u.lang = 'en-US';
+    const v = voices[$('voice').value]; if(v){ u.voice = v; u.lang = normLang(v.lang); } else u.lang = 'en-US';
+    window._utt = u;
     u.rate = 0.95; const t0 = performance.now();
     u.onend = () => resolve(Math.round(performance.now()-t0));
     u.onerror = e => { log('③ TTS 오류 ' + e.error); resolve(null); };
-    speechSynthesis.cancel(); speechSynthesis.speak(u);
+    if(speechSynthesis.speaking || speechSynthesis.pending){ speechSynthesis.cancel(); setTimeout(() => speechSynthesis.speak(u), 250); } else speechSynthesis.speak(u);
   });
 }
 $('ttsBtn').onclick = async () => {
@@ -130,6 +140,7 @@ $('ttsBtn').onclick = async () => {
 $('chainBtn').onclick = async () => {
   $('chain').textContent = 'Maya가 말해요…';
   await speak("So, what do you think? Should I tell him?");
+  await new Promise(r => setTimeout(r, 400));
   const t = performance.now();
   const res = await recognizeOnce($('chain'), '④ 연속');
   log('④ 출력 끝→인식 종료까지 ' + Math.round(performance.now()-t) + 'ms, 결과 ' + (res ? '성공' : '실패'));
