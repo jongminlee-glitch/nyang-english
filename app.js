@@ -575,14 +575,14 @@ function drawDock() {
   }
   const tx = document.getElementById('tx');
   if (tx) {
-    const send = () => { const v = tx.value.trim(); if (v && !cv.busy) sendLine(v, { conf: 1, alts: [] }); };
+    const send = () => { const v = tx.value.trim(); if (v && cv.busy !== 'think') sendLine(v, { conf: 1, alts: [] }); };
     document.getElementById('txGo').onclick = send;
     tx.onkeydown = e => { if (e.key === 'Enter') send(); };
   }
 }
 async function onMic() {
   const cv = S.cv; if (cv.busy === 'think') return;
-  if (listening) { if (Date.now() - listening.t0 < 600) return; stopListening(); return; }
+  if (listening) { if (Date.now() - listening.t0 < 350) return; stopListening(); return; }
   if (cv.busy) { hush(); await sleep(80); cv.busy = false; }   // 상대 말 끊고 말하기
   cv.confirm = null;
   const p = listen(); drawDock();
