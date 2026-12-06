@@ -48,7 +48,7 @@ function cat(size, opts) {
 function coach(msg, mood) { return `<div class="coach">${cat(64, { mood })}<div class="bubble">${msg}</div></div>`; }
 
 /* ---------- 설정 ---------- */
-const prefs = Object.assign({ hints: true, voice: '', rate: 0.95, xmas: 'auto' }, store.get('prefs', {}));
+const prefs = Object.assign({ hints: true, voice: '', rate: 0.95, xmas: 'auto', confirmAlways: false }, store.get('prefs', {}));
 function savePrefs() { store.set('prefs', prefs); applySkin(); }
 function applySkin() {
   const dec = new Date().getMonth() === 11;
@@ -133,7 +133,7 @@ function liveBox(text) {
 function listen() {
   return new Promise(async (res, rej) => {
     if (!SR) return rej(new Error('이 브라우저는 음성 인식을 지원하지 않아요. 키보드로 입력해 주세요'));
-    const sess = { stopped: false, canceled: false, rec: null, parts: [], confs: [], interim: '', fatal: null, t0: Date.now(),
+    const sess = { stopped: false, canceled: false, rec: null, parts: [], confs: [], alts: [], interim: '', fatal: null, t0: Date.now(),
       stop() { this.stopped = true; try { this.rec && this.rec.stop(); } catch (e) {} },
       cancel() { this.canceled = true; this.stopped = true; try { this.rec && this.rec.abort(); } catch (e) {} } };
     listening = sess;
@@ -148,16 +148,16 @@ function listen() {
       if (sess.fatal) return rej(new Error(sess.fatal));
       if (!text) return rej(new Error('잘 못 들었어요. 다시 말해 볼까요?'));
       const conf = sess.confs.length ? sess.confs.reduce((a, b) => a + b, 0) / sess.confs.length : 0;
-      res({ text, conf });
+      res({ text, conf, alts: sess.alts.slice(0, 6) });
     };
     const startOne = () => {
       const r = new SR(); sess.rec = r; window._rec = r;
       /* continuous: 한 번 켜서 오래 듣기 → 다시 켤 일이 줄어 「띵」 소리도 줄어든다.
        * 안드로이드는 결과를 누적해서 중복으로 주는 경우가 있어 매번 전체를 다시 계산한다. */
-      r.lang = 'en-US'; r.interimResults = true; r.maxAlternatives = 1; r.continuous = true;
-      let cur = '', curInter = '', curConfs = [];
+      r.lang = 'en-US'; r.interimResults = true; r.maxAlternatives = 3; r.continuous = true;
+      let cur = '', curInter = '', curConfs = [], curAlts = [];
       r.onresult = e => {
-        let acc = '', inter = ''; const confs = [];
+        let acc = '', inter = ''; const confs = [], alts = [];
         for (let i = 0; i < e.results.length; i++) {
           const a = e.results[i][0], t = (a.transcript || '').trim(); if (!t) continue;
           if (e.results[i].isFinal) {
@@ -165,10 +165,14 @@ function listen() {
             if (acc && tl.startsWith(al)) acc = t;
             else if (!al.endsWith(tl)) acc = (acc + ' ' + t).trim();
             if (a.confidence) confs.push(a.confidence);
+            for (let k = 1; k < e.results[i].length; k++) { const x = (e.results[i][k].transcript || '').trim(); if (x) alts.push(x); }
           } else inter = t;
         }
         if (inter && acc && inter.toLowerCase().startsWith(acc.toLowerCase())) inter = inter.slice(acc.length).trim();
-        cur = acc; curInter = inter; curConfs = confs;
+        /* 안드로이드는 문장이 끊기면 결과 목록을 새로 시작하기도 한다 → 앞 문장이 사라지지 않게 먼저 확정해 둔다 */
+        const combined = (acc + ' ' + inter).toLowerCase();
+        if (cur && !combined.includes(cur.toLowerCase())) { sess.parts.push(cur); sess.confs.push(...curConfs); sess.alts.push(...curAlts); curConfs = []; curAlts = []; }
+        cur = acc; curInter = inter; if (confs.length) curConfs = confs; if (alts.length) curAlts = alts;
         sess.interim = (cur + ' ' + curInter).trim();
         liveBox(sess.parts.concat(sess.interim ? [sess.interim] : []).join(' '));
       };
@@ -179,7 +183,7 @@ function listen() {
       r.onend = () => {
         const piece = (cur + ' ' + curInter).trim();
         if (piece) sess.parts.push(piece);
-        sess.confs.push(...curConfs); sess.interim = '';
+        sess.confs.push(...curConfs); sess.alts.push(...curAlts); curConfs = []; curAlts = []; cur = ''; curInter = ''; sess.interim = '';
         if (sess.stopped || Date.now() - sess.t0 > 90000) return finish();
         setTimeout(() => { if (sess.stopped) finish(); else { try { startOne(); } catch (e) { finish(); } } }, 150);
       };
@@ -395,6 +399,7 @@ function drawMsgs() {
         <div class="tools"><button class="icon-btn" data-replay="${i}">🔊</button><button class="icon-btn" data-tr="${i}">🌐 뜻</button>
         <button class="icon-btn" data-star="${i}">${m.starred ? '⭐' : '☆'} 저장</button></div></div>`;
     if (m.who === 'me') return `<div class="msg me ${m.struck ? 'struck' : ''}">${esc(m.text)}
+        ${m.heard && !m.struck ? `<div style="font-size:13px;opacity:.9;margin-top:4px">🎧 이렇게 알아들었어요: <b>${esc(m.heard)}</b></div>` : ''}
         ${m.canAsr && !m.struck ? `<div class="tools"><button class="icon-btn" data-asr="${i}">🎤 인식 오류</button></div>` : ''}</div>`;
     if (m.who === 'fb') return fbHtml(m, i);
     if (m.who === 'sys') return `<div class="muted center" style="font-size:13px">${m.html}</div>`;
@@ -432,8 +437,8 @@ function drawDock() {
   const disabled = !!cv.busy;
   const label = cv.busy === 'think' ? '생각 중…' : cv.busy ? '듣는 중이에요 (상대 말)…' : listening ? '듣는 중… 다 말했으면 🎙️를 다시 눌러요' : cv.pendingHint ? '힌트를 보고 다시 말해 보세요' : '눌러서 영어로 말하기';
   host.innerHTML = `<div class="dock"><div class="dock-in">
-    ${cv.confirm ? `<div class="confirm"><div class="muted">이렇게 말한 거 맞아요?</div><b>${esc(cv.confirm.text)}</b>
-      <div><button class="btn small" id="cfYes">맞아요</button><button class="btn small ghost" id="cfNo">다시 말하기</button></div></div>` : ''}
+    ${cv.confirm ? `<div class="confirm"><div class="muted">이렇게 말한 거 맞아요?</div><textarea class="field" id="cfTx" rows="2" style="font-weight:700;resize:vertical">${esc(cv.confirm.text)}</textarea><div class="muted" style="font-size:12px;margin-top:-2px">틀리게 들렸으면 눌러서 고칠 수 있어요</div>
+      <div><button class="btn small" id="cfYes">보내기</button><button class="btn small ghost" id="cfNo">다시 말하기</button></div></div>` : ''}
     <div class="row" style="justify-content:center;gap:18px">
       <button class="side" id="kb" title="키보드로 입력">⌨️</button>
       <button class="mic ${listening ? 'live' : ''}" id="mic" ${disabled ? 'disabled' : ''}>🎙️</button>
@@ -446,12 +451,15 @@ function drawDock() {
   document.getElementById('kb').onclick = () => { cv.textMode = !cv.textMode; drawDock(); const t = document.getElementById('tx'); if (t) t.focus(); };
   document.getElementById('endBtn').onclick = () => { if (cv.turns === 0 || confirm('여기서 대화를 마무리할까요?')) finishChat(); };
   if (cv.confirm) {
-    document.getElementById('cfYes').onclick = () => { const t = cv.confirm.text; cv.confirm = null; sendLine(t); };
+    document.getElementById('cfYes').onclick = () => {
+      const r = cv.confirm, t = document.getElementById('cfTx').value.trim(); cv.confirm = null; if (!t) return drawDock();
+      sendLine(t, t === r.text ? r : { conf: 1, alts: [] });
+    };
     document.getElementById('cfNo').onclick = () => { cv.confirm = null; onMic(); };
   }
   const tx = document.getElementById('tx');
   if (tx) {
-    const send = () => { const v = tx.value.trim(); if (v && !cv.busy) sendLine(v); };
+    const send = () => { const v = tx.value.trim(); if (v && !cv.busy) sendLine(v, { conf: 1, alts: [] }); };
     document.getElementById('txGo').onclick = send;
     tx.onkeydown = e => { if (e.key === 'Enter') send(); };
   }
@@ -463,11 +471,11 @@ async function onMic() {
   const p = listen(); drawDock();
   try {
     const r = await p;
-    if (r.conf > 0 && r.conf < CONF_MIN) { cv.confirm = r; drawDock(); return; }
-    drawDock(); sendLine(r.text);
+    if (prefs.confirmAlways || (r.conf > 0 && r.conf < CONF_MIN)) { cv.confirm = r; drawDock(); return; }
+    drawDock(); sendLine(r.text, r);
   } catch (e) { drawDock(); if (e.message !== 'canceled') toast(e.message); }
 }
-async function sendLine(text) {
+async function sendLine(text, asr) {
   const cv = S.cv; if (cv.busy) return;
   const isRetry = !!cv.pendingHint;
   if (cv.pendingHint) { cv.pendingHint.fb.active = false; cv.pendingHint = null; }
@@ -479,10 +487,17 @@ async function sendLine(text) {
   let d;
   try {
     d = await api('chat', { scene: Object.assign({}, cv.sc, { maxTurns: MAX_TURNS, twistTurn: TWIST_TURN }),
-      history: cv.history, hintsOn: prefs.hints, isRetry });
+      history: cv.history, hintsOn: prefs.hints, isRetry,
+      asrConf: asr && asr.conf ? asr.conf : null, asrAlts: asr && asr.alts ? asr.alts : [] });
   } catch (e) {
     cv.history.pop(); cv.ui.pop(); cv.busy = false; drawMsgs(); drawDock();
     toast('연결이 잠깐 끊겼어요: ' + e.message, 3500); return;
+  }
+  /* 음성 인식이 잘못 들은 단어를 Claude가 문맥으로 바로잡은 경우 */
+  if (d.understood && norm(d.understood) !== norm(text)) {
+    const me = cv.ui[cv.ui.length - 1]; if (me && me.who === 'me') me.heard = d.understood;
+    cv.history[cv.history.length - 1].content = d.understood;
+    text = d.understood;
   }
   cv.sc.missions.forEach(m => {
     if (missionHit(m.en, text) || (d.mission_used || []).some(u => norm(u) === norm(m.en) || missionHit(m.en, u))) cv.missionsUsed[m.en] = true;
@@ -695,9 +710,9 @@ async function showReviewItem(R) {
   };
   const confirmAnswer = r => {
     draw();
-    document.getElementById('rvArea').innerHTML = `<div class="confirm"><div class="muted">내 답</div><b>${esc(r.text)}</b>
+    document.getElementById('rvArea').innerHTML = `<div class="confirm"><div class="muted">내 답</div><textarea class="field" id="ansTx" rows="2" style="font-weight:700;resize:vertical">${esc(r.text)}</textarea><div class="muted" style="font-size:12px;margin-top:-2px">틀리게 들렸으면 눌러서 고칠 수 있어요</div>
       <div><button class="btn small" id="ok">제출</button><button class="btn small ghost" id="re">다시 말하기</button></div></div>`;
-    document.getElementById('ok').onclick = () => grade(r);
+    document.getElementById('ok').onclick = () => { const t = document.getElementById('ansTx').value.trim(); if (t) grade(t === r.text ? r : { text: t, conf: 1 }); };
     document.getElementById('re').onclick = () => { draw(); document.getElementById('mic').click(); };
   };
   const grade = async r => {
@@ -759,10 +774,10 @@ function level() {
       try { await api('setLevel', { level: b.dataset.lv }); S.state = null; toast(b.dataset.lv + '로 설정했어요'); go('home'); } catch (e) { toast(e.message); }
     });
     const answered = r => {
-        draw(`<div class="confirm" style="margin-top:10px"><div class="muted">내 답</div><b>${esc(r.text)}</b>
+        draw(`<div class="confirm" style="margin-top:10px"><div class="muted">내 답</div><textarea class="field" id="lvTx" rows="2" style="font-weight:700;resize:vertical">${esc(r.text)}</textarea><div class="muted" style="font-size:12px;margin-top:-2px">틀리게 들렸으면 눌러서 고칠 수 있어요</div>
           <div><button class="btn small" id="ok">다음</button><button class="btn small ghost" id="re">다시</button></div></div>`);
         document.getElementById('re').onclick = () => draw();
-        document.getElementById('ok').onclick = () => { L.answers.push({ q: q.q, a: r.text }); L.i++; if (L.i < LEVEL_QS.length) draw(); else finish(); };
+        document.getElementById('ok').onclick = () => { const t = document.getElementById('lvTx').value.trim(); if (!t) return; L.answers.push({ q: q.q, a: t }); L.i++; if (L.i < LEVEL_QS.length) draw(); else finish(); };
     };
     document.getElementById('ltxGo').onclick = () => { const v = document.getElementById('ltx').value.trim(); if (v) answered({ text: v, conf: 1 }); };
     document.getElementById('mic').onclick = async () => {
@@ -796,6 +811,7 @@ function settings() {
   $app.innerHTML = `<div class="top"><h1>⚙️ 설정</h1></div>
     <div class="card">
       <div class="set"><div>💡 힌트 먼저 주기<div class="muted">틀리면 바로 고쳐 주지 않고 힌트로 한 번 더 기회</div></div><input type="checkbox" id="hints" ${prefs.hints ? 'checked' : ''} style="width:24px;height:24px"></div>
+      <div class="set"><div>✍️ 말한 뒤 항상 확인하기<div class="muted">보내기 전에 인식된 문장을 보고 고칠 수 있어요</div></div><input type="checkbox" id="cfAlways" ${prefs.confirmAlways ? 'checked' : ''} style="width:24px;height:24px"></div>
       <div class="set"><div>🔊 목소리</div><select id="voice">${voices.map(v => `<option value="${esc(v.name)}" ${pickVoice() === v ? 'selected' : ''}>${esc(v.name)} (${esc(normLang(v.lang))})</option>`).join('') || '<option>기본</option>'}</select></div>
       <div class="set"><div>🐢 말하기 속도 <span id="rv">${prefs.rate}</span></div><input type="range" id="rate" min="0.7" max="1.1" step="0.05" value="${prefs.rate}"></div>
       <div class="set"><div>🎄 크리스마스 스킨</div><select id="xmas"><option value="auto" ${prefs.xmas === 'auto' ? 'selected' : ''}>12월 자동</option><option value="on" ${prefs.xmas === 'on' ? 'selected' : ''}>항상</option><option value="off" ${prefs.xmas === 'off' ? 'selected' : ''}>끄기</option></select></div>
@@ -810,6 +826,7 @@ function settings() {
     ${nav('settings')}`;
   bindNav();
   document.getElementById('hints').onchange = e => { prefs.hints = e.target.checked; savePrefs(); };
+  document.getElementById('cfAlways').onchange = e => { prefs.confirmAlways = e.target.checked; savePrefs(); };
   document.getElementById('voice').onchange = e => { prefs.voice = e.target.value; savePrefs(); speak("Hi! This is my voice."); };
   document.getElementById('rate').oninput = e => { prefs.rate = Number(e.target.value); document.getElementById('rv').textContent = prefs.rate; };
   document.getElementById('rate').onchange = () => { savePrefs(); speak("How does this speed sound?"); };

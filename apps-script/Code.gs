@@ -103,6 +103,8 @@ Return ONLY a JSON object, no prose. Keys:
 - "better_ko": one-line Korean explanation of why "better" sounds more natural.
 - "mission_used": array of mission expressions the learner actually used in the last line.
 - "asr_suspect": true if the learner's line looks like a speech-recognition mistake rather than a learner error.
+- "understood": the sentence the learner most likely actually said. The learner's line comes from phone speech recognition, which often mishears a Korean speaker's English (e.g. "the police" for "latte, please"). Use the scene context, the ASR alternatives and the confidence below to repair likely mishearings. Keep the learner's own grammar and word choices exactly as they are — repair only words that were misheard, never fix grammar here. If nothing looks misheard, copy the line as is.
+Judge verdict/hint/better on the "understood" sentence, and reply to its meaning. Do not count recognition errors as learner mistakes.
 - "save": array of items worth saving to the review notebook: {"expression","meaning_ko","type"} where type is "fix" (corrected sentence), "mission" (mission expression not used yet near the end), or "word".
 - "twist_now": true if it is a good moment (around turn ${scene.twistTurn || 5}) to trigger the scene's twist.
 - "end": true if the conversation reached a natural end (around ${scene.maxTurns || 8} learner turns).
@@ -122,7 +124,8 @@ LEARNER ROLE: ${scene.learnerRole || ''}
 MISSION EXPRESSIONS: ${(scene.missions || []).join(' | ')}
 TWIST: ${scene.twist || ''}
 HINTS ENABLED: ${b.hintsOn === false ? 'no' : 'yes'}
-RETRY OF PREVIOUS HINT: ${b.isRetry ? 'yes' : 'no'}`
+RETRY OF PREVIOUS HINT: ${b.isRetry ? 'yes' : 'no'}
+ASR FOR THE LAST LINE: confidence ${b.asrConf != null ? Number(b.asrConf).toFixed(2) : 'unknown'}${(b.asrAlts || []).length ? '; alternatives: ' + (b.asrAlts || []).slice(0, 6).map(a => '"' + String(a).slice(0, 120) + '"').join(' | ') : ''}`
     }
   ];
   const history = (b.history || []).slice(-16).map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content) }));
