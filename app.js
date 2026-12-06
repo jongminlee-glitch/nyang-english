@@ -528,7 +528,8 @@ async function applyReply(d, said) {
   if (d.asr_suspect) { /* 인식 오류로 보이면 문장 교정은 생략 */ }
   else if (d.verdict === 'ok') cv.ui.push({ who: 'fb', kind: 'ok', better: d.better && norm(d.better) !== norm(said) ? d.better : '', better_ko: d.better_ko, said });
   else if (d.verdict === 'fix' || d.verdict === 'hint') cv.ui.push({ who: 'fb', kind: 'fix', better: d.better || said, better_ko: d.better_ko, said });
-  if (d.asr_suspect) cv.ui.push({ who: 'sys', html: '🎤 인식이 이상했다면 내 말풍선의 <b>인식 오류</b>를 눌러 다시 말해도 돼요' });
+  const lastMe = [...cv.ui].reverse().find(m => m.who === 'me');
+  if (d.asr_suspect && !(lastMe && lastMe.heard)) cv.ui.push({ who: 'sys', html: '🎤 인식이 이상했다면 내 말풍선의 <b>인식 오류</b>를 눌러 다시 말해도 돼요' });
   cv.history.push({ role: 'assistant', content: JSON.stringify(d) });
   cv.turns++;
   cv.ui.push({ who: 'them', text: d.reply || '…' });
