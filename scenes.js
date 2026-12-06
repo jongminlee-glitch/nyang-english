@@ -2,7 +2,7 @@
  * ko: 화면 표시용 / en 필드: Claude 장면 엔진용
  * 사진: Pexels (무료 라이선스, 출처 표기 권장) */
 window.SCENES = [
-  { id: 'cafe-catchup', place: 'cafe', img: 'img/cafe.jpg', emoji: '☕', title: '카페에서 친구 근황 듣기',
+  { id: 'cafe-catchup', voice: 'en-US-Chirp3-HD-Aoede', place: 'cafe', img: 'img/cafe.jpg', emoji: '☕', title: '카페에서 친구 근황 듣기',
     scene_ko: '오랜만에 만난 친구 미아와 창가 자리. 에스프레소 머신 소리와 고소한 원두 향 사이로, 미아가 할 말이 있는 표정이에요.',
     role_ko: '친구의 고민을 들어 주는 나',
     character: 'Mia, your old friend, a bit stressed, secretly thinking about quitting her job',
@@ -11,7 +11,7 @@ window.SCENES = [
     missions: [{ en: 'What happened?', ko: '무슨 일 있었어?' }, { en: 'I totally get it.', ko: '완전 이해해.' }, { en: 'Have you thought about ~?', ko: '~는 생각해 봤어?' }],
     twist: 'Mia admits she already got another job offer and needs to answer by tomorrow.' },
 
-  { id: 'living-gamenight', place: 'living', img: 'img/living.jpg', emoji: '🍕', title: '게임 나이트 피자 주문',
+  { id: 'living-gamenight', voice: 'en-US-Chirp3-HD-Puck', place: 'living', img: 'img/living.jpg', emoji: '🍕', title: '게임 나이트 피자 주문',
     scene_ko: '친구들과 소파에 모여 경기 시작 10분 전. 팝콘 봉지가 바스락거리고, 제이크가 피자 앱을 열었어요.',
     role_ko: '피자 메뉴를 같이 정하는 나',
     character: 'Jake, a loud, funny friend who insists on pineapple pizza',
@@ -20,7 +20,7 @@ window.SCENES = [
     missions: [{ en: "I'm not really into ~.", ko: '난 ~ 별로야.' }, { en: 'How about we get half and half?', ko: '반반으로 하는 건 어때?' }, { en: "I'm down for that.", ko: '그거 좋아.' }],
     twist: 'The app says the pizza place closes in 5 minutes, so you have to decide right now.' },
 
-  { id: 'family-dinner', place: 'family', img: 'img/family.jpg', emoji: '🕯️', title: '친구 가족 저녁 초대',
+  { id: 'family-dinner', voice: 'en-US-Chirp3-HD-Sulafat', place: 'family', img: 'img/family.jpg', emoji: '🕯️', title: '친구 가족 저녁 초대',
     scene_ko: '촛불이 켜진 긴 식탁, 오븐에서 막 나온 요리 냄새. 친구 어머니 린다가 처음 인사를 건네요.',
     role_ko: '친구 집에 처음 초대받은 손님',
     character: 'Linda, the friend\'s warm and curious mom who loves feeding guests',
@@ -29,7 +29,7 @@ window.SCENES = [
     missions: [{ en: 'Thanks for having me.', ko: '초대해 주셔서 감사해요.' }, { en: 'This looks amazing.', ko: '정말 맛있어 보여요.' }, { en: "I'm good, thank you.", ko: '괜찮아요, 감사해요.' }],
     twist: 'Linda offers a third helping of a dish you don\'t really like.' },
 
-  { id: 'office-reschedule', place: 'office', img: 'img/office.jpg', emoji: '💼', title: '탕비실에서 회의 일정 바꾸기',
+  { id: 'office-reschedule', voice: 'en-US-Chirp3-HD-Kore', place: 'office', img: 'img/office.jpg', emoji: '💼', title: '탕비실에서 회의 일정 바꾸기',
     scene_ko: '사무실 탕비실, 커피 머신이 웅웅 돌아가는 아침. 동료 프리야가 오늘 오후 회의를 옮기자고 해요.',
     role_ko: '일정이 꽉 찬 동료',
     character: 'Priya, a friendly but busy coworker',
@@ -38,7 +38,7 @@ window.SCENES = [
     missions: [{ en: 'Does ~ work for you?', ko: '~ 괜찮아?' }, { en: "I'm swamped today.", ko: '오늘 너무 바빠.' }, { en: 'Let me get back to you.', ko: '확인하고 다시 알려 줄게.' }],
     twist: 'Priya mentions the boss wants to join the meeting, so it can\'t be moved too late.' },
 
-  { id: 'restaurant-mixup', place: 'restaurant', img: 'img/restaurant.jpg', emoji: '🍝', title: '레스토랑 주문 실수',
+  { id: 'restaurant-mixup', voice: 'en-US-Chirp3-HD-Achird', place: 'restaurant', img: 'img/restaurant.jpg', emoji: '🍝', title: '레스토랑 주문 실수',
     scene_ko: '지글거리는 그릴 소리와 접시 부딪히는 소리. 서버 톰이 메모지를 들고 다가왔는데, 나온 음식이 내가 시킨 게 아니에요.',
     role_ko: '주문이 잘못 나온 손님',
     character: 'Tom, a cheerful but overworked server',
@@ -47,7 +47,7 @@ window.SCENES = [
     missions: [{ en: "I think there's been a mix-up.", ko: '뭔가 착오가 있는 것 같아요.' }, { en: 'I ordered ~.', ko: '저는 ~를 시켰어요.' }, { en: 'No worries.', ko: '괜찮아요.' }],
     twist: 'Tom says the kitchen is out of what you ordered and offers something else for free.' },
 
-  { id: 'hotel-checkin', place: 'hotel', img: 'img/hotel.jpg', emoji: '🏨', title: '호텔 체크인 & 방 요청',
+  { id: 'hotel-checkin', voice: 'en-US-Chirp3-HD-Despina', place: 'hotel', img: 'img/hotel.jpg', emoji: '🏨', title: '호텔 체크인 & 방 요청',
     scene_ko: '로비의 은은한 디퓨저 향, 캐리어 바퀴 소리. 프런트의 그레이스가 웃으며 맞이해요.',
     role_ko: '긴 비행 후 지친 투숙객',
     character: 'Grace, a polite front desk clerk',
@@ -56,7 +56,7 @@ window.SCENES = [
     missions: [{ en: 'I have a reservation under ~.', ko: '~ 이름으로 예약했어요.' }, { en: 'Is there any chance ~?', ko: '혹시 ~ 가능할까요?' }, { en: "I'd really appreciate it.", ko: '그래 주시면 정말 감사하죠.' }],
     twist: 'Grace says the room isn\'t ready yet — it will take two more hours.' },
 
-  { id: 'airport-delay', place: 'airport', img: 'img/airport.jpg', emoji: '✈️', title: '공항 비행기 지연',
+  { id: 'airport-delay', voice: 'en-US-Chirp3-HD-Charon', place: 'airport', img: 'img/airport.jpg', emoji: '✈️', title: '공항 비행기 지연',
     scene_ko: '안내 방송이 계속 울리는 붐비는 터미널. 전광판에 내 비행기가 "DELAYED"로 바뀌었어요.',
     role_ko: '환승 비행기를 놓칠까 걱정인 승객',
     character: 'Daniel, a calm airline gate agent',
@@ -65,7 +65,7 @@ window.SCENES = [
     missions: [{ en: 'I have a connecting flight.', ko: '환승 비행기가 있어요.' }, { en: 'What are my options?', ko: '어떤 방법이 있나요?' }, { en: 'Could you put me on ~?', ko: '~로 바꿔 주실 수 있나요?' }],
     twist: 'The flight gets fully canceled while you are talking.' },
 
-  { id: 'bar-smalltalk', place: 'bar', img: 'img/bar.jpg', emoji: '🍺', title: '펍에서 처음 만난 사람과 스몰토크',
+  { id: 'bar-smalltalk', voice: 'en-US-Chirp3-HD-Fenrir', place: 'bar', img: 'img/bar.jpg', emoji: '🍺', title: '펍에서 처음 만난 사람과 스몰토크',
     scene_ko: '시원한 맥주잔과 TV 속 경기 함성. 옆자리 크리스가 경기를 보다가 말을 걸어요.',
     role_ko: '여행 중 펍에 들른 나',
     character: 'Chris, a chatty local sports fan',
@@ -74,7 +74,7 @@ window.SCENES = [
     missions: [{ en: 'So what brings you here?', ko: '여긴 어쩐 일이에요?' }, { en: 'No way!', ko: '말도 안 돼!' }, { en: "I'm more of a ~ person.", ko: '저는 ~ 쪽이에요.' }],
     twist: 'Chris finds out you are from Korea and says he is going to Seoul next month.' },
 
-  { id: 'clinic-symptoms', place: 'clinic', img: 'img/clinic.jpg', emoji: '🩺', title: '병원 접수 & 증상 말하기',
+  { id: 'clinic-symptoms', voice: 'en-US-Chirp3-HD-Vindemiatrix', place: 'clinic', img: 'img/clinic.jpg', emoji: '🩺', title: '병원 접수 & 증상 말하기',
     scene_ko: '소독약 냄새가 나는 하얀 접수대. 직원이 서류를 가리키며 어디가 불편한지 물어요.',
     role_ko: '며칠째 목이 아픈 환자',
     character: 'Sandra, a kind clinic receptionist and nurse',
@@ -83,7 +83,7 @@ window.SCENES = [
     missions: [{ en: "I've had ~ for ~ days.", ko: '~일째 ~가 있어요.' }, { en: 'It hurts when I ~.', ko: '~할 때 아파요.' }, { en: 'Is it serious?', ko: '심각한 건가요?' }],
     twist: 'Sandra asks if you are allergic to any medication before the doctor sees you.' },
 
-  { id: 'clothes-return', place: 'clothes', img: 'img/clothes.jpg', emoji: '👗', title: '옷가게 교환·환불',
+  { id: 'clothes-return', voice: 'en-US-Chirp3-HD-Leda', place: 'clothes', img: 'img/clothes.jpg', emoji: '👗', title: '옷가게 교환·환불',
     scene_ko: '잔잔한 음악이 흐르는 옷가게. 점원이 새 원피스를 보여 주지만, 나는 지난주 산 옷을 바꾸러 왔어요.',
     role_ko: '사이즈가 안 맞는 옷을 들고 온 손님',
     character: 'Nina, an enthusiastic shop clerk who loves upselling',
@@ -92,7 +92,7 @@ window.SCENES = [
     missions: [{ en: "I'd like to return this.", ko: '이거 환불하고 싶어요.' }, { en: "It doesn't fit.", ko: '사이즈가 안 맞아요.' }, { en: 'Can I exchange it for ~?', ko: '~로 교환할 수 있나요?' }],
     twist: 'Nina asks for the receipt, and you can\'t find it.' },
 
-  { id: 'party-kitchen', place: 'party', img: 'img/party.jpg', emoji: '🎉', title: '하우스파티 부엌에서',
+  { id: 'party-kitchen', voice: 'en-US-Chirp3-HD-Orus', place: 'party', img: 'img/party.jpg', emoji: '🎉', title: '하우스파티 부엌에서',
     scene_ko: '음악이 쿵쿵 울리는 친구 집 부엌. 처음 보는 레오가 음료를 따르다 인사해요.',
     role_ko: '아는 사람이 호스트뿐인 손님',
     character: 'Leo, a friendly guest who knows everyone at the party',
@@ -101,7 +101,7 @@ window.SCENES = [
     missions: [{ en: 'How do you know ~?', ko: '~는 어떻게 알아요?' }, { en: 'Good to meet you.', ko: '만나서 반가워요.' }, { en: "I'm so sorry about that!", ko: '정말 미안해요!' }],
     twist: 'You accidentally spill your drink on Leo\'s shoes.' },
 
-  { id: 'mart-checkout', place: 'mart', img: 'img/mart.jpg', emoji: '🛒', title: '마트 계산대 가격 오류',
+  { id: 'mart-checkout', voice: 'en-US-Chirp3-HD-Callirrhoe', place: 'mart', img: 'img/mart.jpg', emoji: '🛒', title: '마트 계산대 가격 오류',
     scene_ko: '삑삑 바코드 소리가 이어지는 계산대. 화면에 뜬 가격이 할인 전 가격 같아요.',
     role_ko: '할인 상품을 산 손님',
     character: 'Rosa, a fast and friendly cashier',
@@ -110,7 +110,7 @@ window.SCENES = [
     missions: [{ en: 'I think this was on sale.', ko: '이거 할인 중이었던 것 같아요.' }, { en: 'Could you double-check the price?', ko: '가격 한 번만 확인해 주실래요?' }, { en: "I'll pay by card.", ko: '카드로 할게요.' }],
     twist: 'Rosa checks and says the sale ended yesterday.' },
 
-  { id: 'couple-plans', place: 'couple', img: 'img/couple.jpg', emoji: '💬', title: '연인과 주말 약속 오해',
+  { id: 'couple-plans', voice: 'en-US-Chirp3-HD-Iapetus', place: 'couple', img: 'img/couple.jpg', emoji: '💬', title: '연인과 주말 약속 오해',
     scene_ko: '현관문 앞, 외출 준비를 마친 벤이 굳은 얼굴로 서 있어요. 오늘 약속을 서로 다르게 알고 있었나 봐요.',
     role_ko: '약속을 깜빡한 연인',
     character: 'Ben, your partner, a little upset but fair',
@@ -119,7 +119,7 @@ window.SCENES = [
     missions: [{ en: 'I totally forgot.', ko: '완전히 깜빡했어.' }, { en: 'Can we ~ instead?', ko: '대신 ~하면 안 될까?' }, { en: "It's up to you.", ko: '너 하고 싶은 대로 해.' }],
     twist: 'The restaurant calls to say they lost the reservation anyway.' },
 
-  { id: 'realtor-viewing', place: 'realtor', img: 'img/realtor.jpg', emoji: '🏠', title: '집 보러 가기',
+  { id: 'realtor-viewing', voice: 'en-US-Chirp3-HD-Gacrux', place: 'realtor', img: 'img/realtor.jpg', emoji: '🏠', title: '집 보러 가기',
     scene_ko: '바람 부는 아파트 단지 앞. 중개인 캐런이 서류철을 들고 건물을 소개해요.',
     role_ko: '이사 갈 집을 찾는 세입자',
     character: 'Karen, a fast-talking real estate agent',
@@ -128,7 +128,7 @@ window.SCENES = [
     missions: [{ en: 'Is ~ included?', ko: '~ 포함인가요?' }, { en: 'How much is the deposit?', ko: '보증금이 얼마예요?' }, { en: "I'll think about it.", ko: '생각해 볼게요.' }],
     twist: 'Karen says another couple wants it and you have to decide by tonight.' },
 
-  { id: 'gym-pt', place: 'gym', img: 'img/gym.jpg', emoji: '💪', title: '헬스장 PT 첫 상담',
+  { id: 'gym-pt', voice: 'en-US-Chirp3-HD-Enceladus', place: 'gym', img: 'img/gym.jpg', emoji: '💪', title: '헬스장 PT 첫 상담',
     scene_ko: '쇠 부딪히는 소리와 신나는 음악. 트레이너 마이크가 운동 목표를 물어봐요.',
     role_ko: '운동을 다시 시작하려는 회원',
     character: 'Mike, an energetic personal trainer',
@@ -137,7 +137,7 @@ window.SCENES = [
     missions: [{ en: 'I want to ~.', ko: '~하고 싶어요.' }, { en: "I'm not a morning person.", ko: '저 아침형 인간이 아니에요.' }, { en: 'Can we start slow?', ko: '천천히 시작해도 될까요?' }],
     twist: 'Mike says the only open slot is 6 a.m.' },
 
-  { id: 'park-bench', place: 'park', img: 'img/park.jpg', emoji: '🌳', title: '공원 벤치에서 새 친구',
+  { id: 'park-bench', voice: 'en-US-Chirp3-HD-Umbriel', place: 'park', img: 'img/park.jpg', emoji: '🌳', title: '공원 벤치에서 새 친구',
     scene_ko: '나뭇잎 사이 햇살, 멀리 강아지 짖는 소리. 옆 벤치의 조던이 내 책 표지를 보고 말을 걸어요.',
     role_ko: '공원에서 쉬는 나',
     character: 'Jordan, a friendly local who loves books and coffee',
@@ -146,7 +146,7 @@ window.SCENES = [
     missions: [{ en: "I'm only halfway through.", ko: '아직 절반밖에 못 읽었어요.' }, { en: 'You should check it out.', ko: '한번 읽어 보세요.' }, { en: "That'd be fun!", ko: '그거 재밌겠다!' }],
     twist: 'Jordan invites you to a book club this Saturday.' },
 
-  { id: 'taxi-ride', place: 'taxi', img: 'img/taxi.jpg', emoji: '🚕', title: '택시 목적지 & 우회로',
+  { id: 'taxi-ride', voice: 'en-US-Chirp3-HD-Algieba', place: 'taxi', img: 'img/taxi.jpg', emoji: '🚕', title: '택시 목적지 & 우회로',
     scene_ko: '경적 소리가 가득한 도심, 노란 택시 뒷좌석. 기사 아메드가 목적지를 물어요.',
     role_ko: '약속에 늦을까 걱정인 승객',
     character: 'Ahmed, a talkative taxi driver who knows every shortcut',
@@ -155,7 +155,7 @@ window.SCENES = [
     missions: [{ en: 'Could you take me to ~?', ko: '~로 가 주세요.' }, { en: 'How long will it take?', ko: '얼마나 걸려요?' }, { en: 'You can drop me off here.', ko: '여기서 내려 주세요.' }],
     twist: 'There is a big traffic jam and Ahmed suggests a detour that costs more.' },
 
-  { id: 'wedding-toast', place: 'wedding', img: 'img/wedding.jpg', emoji: '🥂', title: '결혼식 건배사',
+  { id: 'wedding-toast', voice: 'en-US-Chirp3-HD-Zephyr', place: 'wedding', img: 'img/wedding.jpg', emoji: '🥂', title: '결혼식 건배사',
     scene_ko: '샴페인 잔 부딪히는 소리, 꽃 향기 가득한 피로연. 신부의 친구 에마가 갑자기 마이크를 내밀어요.',
     role_ko: '신부의 오랜 친구',
     character: 'Emma, the bride\'s excited sister and MC of the reception',
@@ -164,7 +164,7 @@ window.SCENES = [
     missions: [{ en: "I'd like to propose a toast.", ko: '건배를 제안하고 싶어요.' }, { en: "I've known her since ~.", ko: '~때부터 알았어요.' }, { en: 'Cheers!', ko: '건배!' }],
     twist: 'Emma asks you to share one funny story about the bride.' },
 
-  { id: 'salon-haircut', place: 'salon', img: 'img/salon.jpg', emoji: '💇', title: '미용실에서 원하는 머리 설명',
+  { id: 'salon-haircut', voice: 'en-US-Chirp3-HD-Autonoe', place: 'salon', img: 'img/salon.jpg', emoji: '💇', title: '미용실에서 원하는 머리 설명',
     scene_ko: '드라이어 소리와 샴푸 향. 미용사 제스가 거울 속 나를 보며 스타일을 물어요.',
     role_ko: '살짝만 다듬고 싶은 손님',
     character: 'Jess, a creative hairstylist who loves bold changes',
@@ -173,7 +173,7 @@ window.SCENES = [
     missions: [{ en: 'Just a trim, please.', ko: '살짝만 다듬어 주세요.' }, { en: 'Not too short.', ko: '너무 짧지 않게요.' }, { en: 'Can I see a picture?', ko: '사진 좀 볼 수 있을까요?' }],
     twist: 'Jess strongly suggests bangs.' },
 
-  { id: 'bank-account', place: 'bank', img: 'img/bank.jpg', emoji: '🏦', title: '은행 계좌 개설',
+  { id: 'bank-account', voice: 'en-US-Chirp3-HD-Erinome', place: 'bank', img: 'img/bank.jpg', emoji: '🏦', title: '은행 계좌 개설',
     scene_ko: '번호표 알림음이 울리는 은행 창구. 직원 메이가 밝게 웃으며 용건을 물어요.',
     role_ko: '해외에서 계좌를 만드는 사람',
     character: 'May, a cheerful bank teller',
@@ -182,7 +182,7 @@ window.SCENES = [
     missions: [{ en: "I'd like to open an account.", ko: '계좌를 만들고 싶어요.' }, { en: 'Are there any fees?', ko: '수수료가 있나요?' }, { en: "I'm good for now.", ko: '지금은 괜찮아요.' }],
     twist: 'May says you need a proof of address, which you didn\'t bring.' },
 
-  { id: 'directions-tourists', place: 'directions', img: 'img/directions.jpg', emoji: '🗺️', title: '길 잃은 관광객 도와주기',
+  { id: 'directions-tourists', voice: 'en-US-Chirp3-HD-Laomedeia', place: 'directions', img: 'img/directions.jpg', emoji: '🗺️', title: '길 잃은 관광객 도와주기',
     scene_ko: '오래된 건물이 늘어선 광장, 바람에 펄럭이는 지도. 관광객 커플이 나에게 길을 물어요.',
     role_ko: '이 동네를 잘 아는 나',
     character: 'Sofia, a tourist with her family, lost and slightly panicked',
@@ -191,7 +191,7 @@ window.SCENES = [
     missions: [{ en: "It's just around the corner.", ko: '바로 모퉁이 돌면 있어요.' }, { en: 'Go straight and turn left.', ko: '직진하다가 왼쪽으로 도세요.' }, { en: "You can't miss it.", ko: '바로 보일 거예요.' }],
     twist: 'Sofia says their train leaves in 10 minutes.' },
 
-  { id: 'train-ticket', place: 'train', img: 'img/train.jpg', emoji: '🚆', title: '기차표 변경',
+  { id: 'train-ticket', voice: 'en-US-Chirp3-HD-Schedar', place: 'train', img: 'img/train.jpg', emoji: '🚆', title: '기차표 변경',
     scene_ko: '출발 안내판이 딸깍딸깍 바뀌는 매표소. 기차를 놓친 나는 창구 앞에 섰어요.',
     role_ko: '기차를 놓친 승객',
     character: 'Marco, a by-the-book ticket agent',
@@ -200,7 +200,7 @@ window.SCENES = [
     missions: [{ en: 'I missed my train.', ko: '기차를 놓쳤어요.' }, { en: 'Is there a later one?', ko: '더 늦은 거 있나요?' }, { en: 'Can I get a refund?', ko: '환불 받을 수 있나요?' }],
     twist: 'Marco says the next train is fully booked, only first class is left.' },
 
-  { id: 'pharmacy-cold', place: 'pharmacy', img: 'img/pharmacy.jpg', emoji: '💊', title: '약국에서 감기약 사기',
+  { id: 'pharmacy-cold', voice: 'en-US-Chirp3-HD-Achernar', place: 'pharmacy', img: 'img/pharmacy.jpg', emoji: '💊', title: '약국에서 감기약 사기',
     scene_ko: '약 냄새가 은은한 약국, 선반 가득한 상자들. 약사 헬렌이 증상을 물어봐요.',
     role_ko: '코감기에 걸린 손님',
     character: 'Helen, a careful pharmacist',
@@ -209,7 +209,7 @@ window.SCENES = [
     missions: [{ en: 'Do you have something for ~?', ko: '~에 먹는 약 있나요?' }, { en: 'Does it make you drowsy?', ko: '졸리나요?' }, { en: 'How often should I take it?', ko: '얼마나 자주 먹어야 해요?' }],
     twist: 'Helen asks if you have to drive today.' },
 
-  { id: 'camping-fire', place: 'camping', img: 'img/camping.jpg', emoji: '🔥', title: '캠핑 모닥불 이야기',
+  { id: 'camping-fire', voice: 'en-US-Chirp3-HD-Sadachbia', place: 'camping', img: 'img/camping.jpg', emoji: '🔥', title: '캠핑 모닥불 이야기',
     scene_ko: '타닥타닥 장작 소리, 연기 냄새와 밤공기. 친구 샘이 마시멜로를 굽다가 이야기를 꺼내요.',
     role_ko: '캠핑 온 친구',
     character: 'Sam, an outdoorsy friend who loves scary stories',
@@ -218,7 +218,7 @@ window.SCENES = [
     missions: [{ en: "You're kidding me.", ko: '농담이지?' }, { en: 'That gives me chills.', ko: '소름 돋아.' }, { en: "Let's call it a night.", ko: '오늘은 이만 자자.' }],
     twist: 'You hear a strange noise from the woods.' },
 
-  { id: 'videocall-news', place: 'videocall', img: 'img/videocall.jpg', emoji: '📱', title: '해외 친구와 영상통화',
+  { id: 'videocall-news', voice: 'en-US-Chirp3-HD-Pulcherrima', place: 'videocall', img: 'img/videocall.jpg', emoji: '📱', title: '해외 친구와 영상통화',
     scene_ko: '노트북 화면 너머 시차 때문에 졸린 얼굴의 친구 올리비아. 반가운 목소리가 들려요.',
     role_ko: '오랜만에 연락한 친구',
     character: 'Olivia, a close friend living abroad, bursting with news',
@@ -227,7 +227,7 @@ window.SCENES = [
     missions: [{ en: 'Long time no see!', ko: '진짜 오랜만이다!' }, { en: 'What have you been up to?', ko: '요즘 뭐 하고 지냈어?' }, { en: "That's huge!", ko: '대박이다!' }],
     twist: 'Olivia shows her ring — she just got engaged.' },
 
-  { id: 'movie-after', place: 'movie', img: 'img/movie.jpg', emoji: '🍿', title: '영화 끝나고 감상 나누기',
+  { id: 'movie-after', voice: 'en-US-Chirp3-HD-Rasalgethi', place: 'movie', img: 'img/movie.jpg', emoji: '🍿', title: '영화 끝나고 감상 나누기',
     scene_ko: '엔딩 크레딧이 올라가고 팝콘 냄새가 남은 상영관. 친구 데브가 신나서 물어요.',
     role_ko: '영화가 별로였던 나',
     character: 'Dev, a movie geek who loved the film',

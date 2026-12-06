@@ -5,7 +5,7 @@
 'use strict';
 
 const API = 'https://script.google.com/macros/s/AKfycbynbhC9RDS5oTgbVjhnOQm69_8FocCBmzSaYEgHqUrf7Z8gomWt7EC_P_GaHY_ICBoavg/exec';
-const VERSION = 'MVP 1.0.9';
+const VERSION = 'MVP 1.1';
 const MAX_TURNS = 6, TWIST_TURN = 3, CONF_MIN = 0.7, REVIEW_BATCH = 8;
 
 /* ---------- 작은 도우미 ---------- */
@@ -96,11 +96,44 @@ function pickVoice() {
 }
 window._utt = null; window._rec = null;
 let speaking = false;
-function hush() { try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) {} }
-function speak(text) {
+function hush() { stopAudio(); try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) {} }
+/* ---------- 고품질 음성 (서버의 Google Chirp 3 HD) → 실패하면 폰 음성 ---------- */
+const DEFAULT_VOICE = 'en-US-Chirp3-HD-Aoede';
+const ttsCache = new Map();   // key -> Promise<base64|null>
+window._audio = null;
+const cloudOn = () => prefs.cloudVoice !== false && S.state && S.state.ttsOn;
+function ttsKey(text, voice) { return (voice || DEFAULT_VOICE) + '|' + text; }
+function prefetchTTS(text, voice) {
+  if (!cloudOn() || !text) return null;
+  const k = ttsKey(text, voice);
+  if (!ttsCache.has(k)) ttsCache.set(k, api('tts', { text, voice: voice || DEFAULT_VOICE }, 20000).then(d => d && d.audio || null).catch(() => null));
+  return ttsCache.get(k);
+}
+function putTTS(text, voice, b64) { if (b64) ttsCache.set(ttsKey(text, voice), Promise.resolve(b64)); }
+function stopAudio() { try { if (window._audio) { window._audio.pause(); window._audio = null; } } catch (e) {} }
+function playB64(b64) {
+  return new Promise(res => {
+    stopAudio();
+    const a = new Audio('data:audio/mpeg;base64,' + b64); window._audio = a;
+    a.playbackRate = Math.min(1.1, Math.max(0.7, (Number(prefs.rate) || 0.95) / 0.95));
+    let done = false; const fin = ok => { if (!done) { done = true; speaking = false; res(ok); } };
+    a.onended = () => fin(true); a.onerror = () => fin(false);
+    speaking = true;
+    a.play().catch(() => fin(false));
+  });
+}
+async function speak(text, voice) {
+  if (!text) return;
+  if (cloudOn()) {
+    const b64 = await prefetchTTS(text, voice);
+    if (b64 && await playB64(b64)) return;
+  }
+  return speakDevice(text);
+}
+function speakDevice(text) {
   return new Promise(res => {
     if (!('speechSynthesis' in window) || !text) return res();
-    speechSynthesis.cancel(); speaking = true;
+    stopAudio(); speechSynthesis.cancel(); speaking = true;
     setTimeout(() => {
       const u = new SpeechSynthesisUtterance(text); window._utt = u;
       const v = pickVoice(); if (v) { u.voice = v; u.lang = normLang(v.lang); } else u.lang = 'en-US';
@@ -343,6 +376,7 @@ function intro(id) {
       <p class="muted" style="margin:8px 0 0">대화 중에 자연스럽게 쓰면 ✓ 표시가 돼요. 중간에 예상 못 한 일이 하나 생길 수도 있어요 😼</p>
     </div>
     <button class="btn" id="start">🎙️ 대화 시작</button>`;
+  prefetchTTS(sc.opening, sc.voice);
   document.getElementById('back').onclick = () => go('places');
   $app.querySelectorAll('[data-say]').forEach(b => b.onclick = () => speak(sc.missions[b.dataset.say].en.replace(/~/g, 'something')));
   document.getElementById('start').onclick = async () => {
@@ -371,7 +405,7 @@ function chat(cv) {
 }
 async function speakAndUnlock(text) {
   const cv = S.cv; cv.busy = true; drawDock();
-  await speak(text);
+  await speak(text, S.cv && S.cv.sc.voice);
   cv.busy = false; drawDock();
 }
 function drawChat() {
@@ -405,7 +439,7 @@ function drawMsgs() {
     if (m.who === 'sys') return `<div class="muted center" style="font-size:13px">${m.html}</div>`;
     return '';
   }).join('') + (cv.busy === 'think' ? `<div class="typing">${cat(34, { mood: 'think' })}<span class="dots"><span></span><span></span><span></span></span> ${esc(name)}가 생각 중…</div>` : '');
-  box.querySelectorAll('[data-replay]').forEach(b => b.onclick = () => speak(cv.ui[b.dataset.replay].text));
+  box.querySelectorAll('[data-replay]').forEach(b => b.onclick = () => speak(cv.ui[b.dataset.replay].text, cv.sc.voice));
   box.querySelectorAll('[data-tr]').forEach(b => b.onclick = () => translateMsg(+b.dataset.tr));
   box.querySelectorAll('[data-star]').forEach(b => b.onclick = () => {
     const m = cv.ui[b.dataset.star]; m.starred = !m.starred; drawMsgs();
@@ -488,7 +522,7 @@ async function sendLine(text, asr) {
   try {
     d = await api('chat', { scene: Object.assign({}, cv.sc, { maxTurns: MAX_TURNS, twistTurn: TWIST_TURN }),
       history: cv.history, hintsOn: prefs.hints, isRetry,
-      asrConf: asr && asr.conf ? asr.conf : null, asrAlts: asr && asr.alts ? asr.alts : [] });
+      tts: cloudOn(), asrConf: asr && asr.conf ? asr.conf : null, asrAlts: asr && asr.alts ? asr.alts : [] });
   } catch (e) {
     cv.history.pop(); cv.ui.pop(); cv.busy = false; drawMsgs(); drawDock();
     toast('연결이 잠깐 끊겼어요: ' + e.message, 3500); return;
@@ -530,7 +564,8 @@ async function applyReply(d, said) {
   else if (d.verdict === 'fix' || d.verdict === 'hint') cv.ui.push({ who: 'fb', kind: 'fix', better: d.better || said, better_ko: d.better_ko, said });
   const lastMe = [...cv.ui].reverse().find(m => m.who === 'me');
   if (d.asr_suspect && !(lastMe && lastMe.heard)) cv.ui.push({ who: 'sys', html: '🎤 인식이 이상했다면 내 말풍선의 <b>인식 오류</b>를 눌러 다시 말해도 돼요' });
-  cv.history.push({ role: 'assistant', content: JSON.stringify(d) });
+  const dNoAudio = Object.assign({}, d); delete dNoAudio.audio;
+  cv.history.push({ role: 'assistant', content: JSON.stringify(dNoAudio) });
   cv.turns++;
   cv.ui.push({ who: 'them', text: d.reply || '…' });
   if (d.end || cv.turns >= MAX_TURNS) cv.ended = true;
@@ -538,7 +573,8 @@ async function applyReply(d, said) {
   const t = document.querySelector('.chatbar .muted'); if (t) t.textContent = `내 차례 ${Math.min(cv.turns + 1, MAX_TURNS)}/${MAX_TURNS} · 힌트 ${prefs.hints ? '켬' : '끔'}`;
   const chips = document.querySelector('.chatbar .chips');
   if (chips) chips.innerHTML = cv.sc.missions.map(m => `<span class="chip ${cv.missionsUsed[m.en] ? 'on' : ''}">${cv.missionsUsed[m.en] ? '✓ ' : ''}${esc(m.en)}</span>`).join('');
-  await speak(d.reply);
+  putTTS(d.reply, cv.sc.voice, d.audio); delete d.audio;
+  await speak(d.reply, cv.sc.voice);
   cv.busy = false; drawDock();
 }
 function asrUndo(i) {
@@ -813,7 +849,8 @@ function settings() {
     <div class="card">
       <div class="set"><div>💡 힌트 먼저 주기<div class="muted">틀리면 바로 고쳐 주지 않고 힌트로 한 번 더 기회</div></div><input type="checkbox" id="hints" ${prefs.hints ? 'checked' : ''} style="width:24px;height:24px"></div>
       <div class="set"><div>✍️ 말한 뒤 항상 확인하기<div class="muted">보내기 전에 인식된 문장을 보고 고칠 수 있어요</div></div><input type="checkbox" id="cfAlways" ${prefs.confirmAlways ? 'checked' : ''} style="width:24px;height:24px"></div>
-      <div class="set"><div>🔊 목소리</div><select id="voice">${voices.map(v => `<option value="${esc(v.name)}" ${pickVoice() === v ? 'selected' : ''}>${esc(v.name)} (${esc(normLang(v.lang))})</option>`).join('') || '<option>기본</option>'}</select></div>
+      <div class="set"><div>🎧 실제 사람 같은 목소리<div class="muted">${S.state && S.state.ttsOn ? 'Google 고품질 음성 (월 무료 한도 안에서)' : '서버 설정 전이라 폰 음성을 써요'}</div></div><input type="checkbox" id="cloudV" ${prefs.cloudVoice !== false ? 'checked' : ''} style="width:24px;height:24px"></div>
+      <div class="set"><div>📱 폰 음성 (예비)</div><select id="voice">${voices.map(v => `<option value="${esc(v.name)}" ${pickVoice() === v ? 'selected' : ''}>${esc(v.name)} (${esc(normLang(v.lang))})</option>`).join('') || '<option>기본</option>'}</select></div>
       <div class="set"><div>🐢 말하기 속도 <span id="rv">${prefs.rate}</span></div><input type="range" id="rate" min="0.7" max="1.1" step="0.05" value="${prefs.rate}"></div>
       <div class="set"><div>🎄 크리스마스 스킨</div><select id="xmas"><option value="auto" ${prefs.xmas === 'auto' ? 'selected' : ''}>12월 자동</option><option value="on" ${prefs.xmas === 'on' ? 'selected' : ''}>항상</option><option value="off" ${prefs.xmas === 'off' ? 'selected' : ''}>끄기</option></select></div>
       <div class="set"><div>🔈 목소리 들어보기</div><button class="icon-btn" id="test">▶︎</button></div>
@@ -827,12 +864,13 @@ function settings() {
     ${nav('settings')}`;
   bindNav();
   document.getElementById('hints').onchange = e => { prefs.hints = e.target.checked; savePrefs(); };
+  document.getElementById('cloudV').onchange = e => { prefs.cloudVoice = e.target.checked; savePrefs(); speak("Hey there! What can I get started for you?", 'en-US-Chirp3-HD-Charon'); };
   document.getElementById('cfAlways').onchange = e => { prefs.confirmAlways = e.target.checked; savePrefs(); };
-  document.getElementById('voice').onchange = e => { prefs.voice = e.target.value; savePrefs(); speak("Hi! This is my voice."); };
+  document.getElementById('voice').onchange = e => { prefs.voice = e.target.value; savePrefs(); speakDevice("Hi! This is my voice."); };
   document.getElementById('rate').oninput = e => { prefs.rate = Number(e.target.value); document.getElementById('rv').textContent = prefs.rate; };
   document.getElementById('rate').onchange = () => { savePrefs(); speak("How does this speed sound?"); };
   document.getElementById('xmas').onchange = e => { prefs.xmas = e.target.value; savePrefs(); settings(); };
-  document.getElementById('test').onclick = () => speak("Hey there! What can I get started for you?");
+  document.getElementById('test').onclick = () => speak("Hey there! What can I get started for you?", 'en-US-Chirp3-HD-Charon');
   document.getElementById('lv').onclick = () => go('level');
   document.getElementById('out').onclick = () => { store.del('pw'); pw = ''; go('login'); };
 }

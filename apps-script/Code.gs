@@ -17,6 +17,8 @@ const PRICE = { // USD per 1M tokens (2026-12 기준)
 const STAGES = [1, 3, 5, 14, 30];      // 간격 반복 단계(일)
 const ALERT_USD = 40;                    // 월 추정 사용액 알림 기준(차단 없음)
 const TZ = 'Asia/Seoul';
+const TTS_MONTH_LIMIT = 800000;          // Chirp 3 HD 무료 한도(월 100만 자)보다 낮게: 넘으면 폰 음성으로 전환
+const TTS_DEFAULT_VOICE = 'en-US-Chirp3-HD-Aoede';
 const SHEET_ID = '1wxKzSSXgLPoWuuPL-SLFbFcEGDAiO_2QlxBy6I4Y8Ug'; // 냥이 영어회화 DB
 function ss_() { return SpreadsheetApp.openById(SHEET_ID); }
 
@@ -66,6 +68,7 @@ function doPost(e) {
       case 'listNotes':    return out_({ ok: true, data: listNotes_() });
       case 'deleteNote':   return out_({ ok: true, data: deleteNote_(body.noteId) });
       case 'translate':    return out_({ ok: true, data: translate_(body.text || '') });
+      case 'tts':          return out_({ ok: true, data: { audio: tts_(body.text || '', body.voice) } });
       case 'setPrefs':     return out_({ ok: true, data: setPrefs_(body.prefs || {}) });
       default:             return out_({ ok: false, error: 'unknown_action' });
     }
@@ -131,14 +134,46 @@ ASR FOR THE LAST LINE: confidence ${b.asrConf != null ? Number(b.asrConf).toFixe
   const history = (b.history || []).slice(-16).map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content) }));
   while (history.length && history[0].role !== 'user') history.shift();
   let res = claude_(MODEL_CHAT, system, history, 700);
-  try { return parseJson_(res); } catch (e) {
+  try { return withAudio_(parseJson_(res), scene, b); } catch (e) {
     // 형식이 깨지면 한 번만 재시도 (원문은 진단용으로 보관)
     PropertiesService.getScriptProperties().setProperty('LAST_BAD_JSON', String(res).slice(0, 2000));
     const retry = history.concat([{ role: 'assistant', content: String(res).slice(0, 1500) || '(empty)' },
                                   { role: 'user', content: 'Format error. Reply again with ONLY the JSON object described in the system prompt.' }]);
     res = claude_(MODEL_CHAT, system, retry, 700);
-    return parseJson_(res);
+    return withAudio_(parseJson_(res), scene, b);
   }
+}
+
+function withAudio_(d, scene, b) {
+  if (b.tts !== false && d && d.reply) d.audio = tts_(d.reply, scene.voice);
+  return d;
+}
+
+/* ---------- 고품질 음성 (Google Cloud Text-to-Speech, Chirp 3 HD) ---------- */
+function tts_(text, voice) {
+  const props = PropertiesService.getScriptProperties();
+  const key = props.getProperty('GOOGLE_TTS_KEY');
+  text = String(text || '').slice(0, 600);
+  if (!key || !text) return null;
+  const mKey = 'TTS_CHARS_' + today_().slice(0, 7);
+  const used = Number(props.getProperty(mKey)) || 0;
+  if (used + text.length > TTS_MONTH_LIMIT) return null;           // 한도 근처면 폰 음성으로
+  const name = /^en-US-Chirp3-HD-[A-Za-z]+$/.test(String(voice || '')) ? voice : TTS_DEFAULT_VOICE;
+  const resp = UrlFetchApp.fetch('https://texttospeech.googleapis.com/v1/text:synthesize?key=' + encodeURIComponent(key), {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    payload: JSON.stringify({ input: { text: text }, voice: { languageCode: 'en-US', name: name }, audioConfig: { audioEncoding: 'MP3' } })
+  });
+  if (resp.getResponseCode() !== 200) {
+    props.setProperty('LAST_TTS_ERR', resp.getResponseCode() + ' ' + resp.getContentText().slice(0, 300));
+    return null;
+  }
+  props.setProperty(mKey, String(used + text.length));
+  return JSON.parse(resp.getContentText()).audioContent || null;
+}
+function testTTS() {
+  const a = tts_("Hey there! What can I get started for you?", 'en-US-Chirp3-HD-Charon');
+  Logger.log(a ? 'OK audio bytes(base64)=' + a.length : 'FAIL ' + PropertiesService.getScriptProperties().getProperty('LAST_TTS_ERR'));
+  Logger.log('this month chars: ' + PropertiesService.getScriptProperties().getProperty('TTS_CHARS_' + today_().slice(0, 7)));
 }
 
 /* ---------- 오답노트 저장 ---------- */
@@ -272,6 +307,7 @@ function getState_() {
     graduated: notes.filter(r => r.status === 'graduated').length,
     activeDays: countActiveDays_(),
     streakNow: streakNow_(p),
+    ttsOn: !!PropertiesService.getScriptProperties().getProperty('GOOGLE_TTS_KEY'),
     todaySessions: rows_('sessions').filter(r => r.date === today_()).length,
     todayReviews: rows_('reviews').filter(r => r.date === today_()).length
   };
