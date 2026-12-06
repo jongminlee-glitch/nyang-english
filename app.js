@@ -5,7 +5,7 @@
 'use strict';
 
 const API = 'https://script.google.com/macros/s/AKfycbynbhC9RDS5oTgbVjhnOQm69_8FocCBmzSaYEgHqUrf7Z8gomWt7EC_P_GaHY_ICBoavg/exec';
-const VERSION = 'MVP 1.0';
+const VERSION = 'MVP 1.0.9';
 const MAX_TURNS = 6, TWIST_TURN = 3, CONF_MIN = 0.7, REVIEW_BATCH = 8;
 
 /* ---------- 작은 도우미 ---------- */
@@ -127,7 +127,7 @@ let listening = null;
 function liveBox(text) {
   let el = document.getElementById('liveTx');
   if (text == null) { if (el) el.remove(); return; }
-  if (!el) { el = document.createElement('div'); el.id = 'liveTx'; el.className = 'live'; document.body.appendChild(el); }
+  if (!el) { el = document.createElement('div'); el.id = 'liveTx'; el.className = 'livebox'; document.body.appendChild(el); }
   el.innerHTML = '<span class="rec-dot"></span> ' + (text ? esc(text) : '<span style="opacity:.7">듣고 있어요… 다 말했으면 🎙️를 다시 눌러요</span>');
 }
 function listen() {
