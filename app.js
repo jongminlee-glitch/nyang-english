@@ -121,29 +121,65 @@ async function ensureMic() {
   } catch (e) { throw new Error('마이크 권한이 필요해요. 주소창 옆 자물쇠에서 마이크를 허용해 주세요'); }
 }
 let listening = null;
+/* 버튼을 다시 누를 때까지 계속 듣기.
+ * 안드로이드 크롬은 말이 잠깐 끊기면 인식을 스스로 끝내므로, 사용자가 멈추기 전까지 자동으로 다시 시작하고
+ * 조각들을 이어 붙인다. 최대 90초. */
+function liveBox(text) {
+  let el = document.getElementById('liveTx');
+  if (text == null) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'liveTx'; el.className = 'live'; document.body.appendChild(el); }
+  el.innerHTML = '<span class="rec-dot"></span> ' + (text ? esc(text) : '<span style="opacity:.7">듣고 있어요… 다 말했으면 🎙️를 다시 눌러요</span>');
+}
 function listen() {
   return new Promise(async (res, rej) => {
     if (!SR) return rej(new Error('이 브라우저는 음성 인식을 지원하지 않아요. 키보드로 입력해 주세요'));
-    listening = { pending: true, stop() {} };
+    const sess = { stopped: false, canceled: false, rec: null, parts: [], confs: [], interim: '', fatal: null, t0: Date.now(),
+      stop() { this.stopped = true; try { this.rec && this.rec.stop(); } catch (e) {} },
+      cancel() { this.canceled = true; this.stopped = true; try { this.rec && this.rec.abort(); } catch (e) {} } };
+    listening = sess;
     try { await ensureMic(); } catch (e) { listening = null; return rej(e); }
     hush();
     await sleep(300);
-    const r = new SR(); window._rec = r;
-    r.lang = 'en-US'; r.interimResults = false; r.maxAlternatives = 1; r.continuous = false;
-    let got = null, err = null;
-    r.onresult = e => { const a = e.results[0][0]; got = { text: a.transcript.trim(), conf: a.confidence || 0 }; };
-    r.onerror = e => { err = e.error; };
-    r.onend = () => {
-      listening = null;
-      if (got && got.text) res(got);
-      else rej(new Error(err === 'not-allowed' ? '마이크가 막혀 있어요. 브라우저 설정에서 허용해 주세요'
-        : err === 'no-speech' || !err ? '잘 못 들었어요. 다시 말해 볼까요?' : '인식 오류: ' + err));
+    if (sess.stopped) { listening = null; liveBox(null); return sess.canceled ? rej(new Error('canceled')) : rej(new Error('잘 못 들었어요. 다시 말해 볼까요?')); }
+    const finish = () => {
+      listening = null; liveBox(null);
+      if (sess.canceled) return rej(new Error('canceled'));
+      const text = sess.parts.concat(sess.interim ? [sess.interim] : []).join(' ').replace(/\s+/g, ' ').trim();
+      if (sess.fatal) return rej(new Error(sess.fatal));
+      if (!text) return rej(new Error('잘 못 들었어요. 다시 말해 볼까요?'));
+      const conf = sess.confs.length ? sess.confs.reduce((a, b) => a + b, 0) / sess.confs.length : 0;
+      res({ text, conf });
     };
-    listening = r;
-    try { r.start(); } catch (e) { listening = null; rej(e); }
+    const startOne = () => {
+      const r = new SR(); sess.rec = r; window._rec = r;
+      r.lang = 'en-US'; r.interimResults = true; r.maxAlternatives = 1; r.continuous = false;
+      r.onresult = e => {
+        let fin = '', inter = '';
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const a = e.results[i][0];
+          if (e.results[i].isFinal) { fin += a.transcript; if (a.confidence) sess.confs.push(a.confidence); }
+          else inter += a.transcript;
+        }
+        if (fin.trim()) { sess.parts.push(fin.trim()); sess.interim = ''; } else sess.interim = inter.trim();
+        liveBox(sess.parts.concat(sess.interim ? [sess.interim] : []).join(' '));
+      };
+      r.onerror = e => {
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { sess.fatal = '마이크가 막혀 있어요. 브라우저 설정에서 허용해 주세요'; sess.stopped = true; }
+        /* no-speech, aborted, network 등은 무시하고 다시 듣기 */
+      };
+      r.onend = () => {
+        if (sess.interim) { sess.parts.push(sess.interim); sess.interim = ''; }
+        if (sess.stopped || Date.now() - sess.t0 > 90000) return finish();
+        setTimeout(() => { if (sess.stopped) finish(); else { try { startOne(); } catch (e) { finish(); } } }, 150);
+      };
+      try { r.start(); } catch (e) { sess.fatal = String(e.message || e); finish(); }
+    };
+    liveBox('');
+    startOne();
   });
 }
-function stopListening() { if (listening) try { listening.stop(); } catch (e) {} }
+function stopListening() { if (listening) listening.stop(); }
+function cancelListening() { if (listening) listening.cancel(); liveBox(null); }
 
 /* ---------- 상태 ---------- */
 let S = { screen: 'home', state: null };
@@ -151,7 +187,7 @@ const played = () => store.get('played', {});   // { sceneId: 'YYYY-MM-DD' }
 function markPlayed(id) { const p = played(); p[id] = todayKST(); store.set('played', p); }
 
 function go(screen, arg) {
-  stopListening(); hush();
+  cancelListening(); hush();
   S.screen = screen; S.arg = arg;
   window.scrollTo(0, 0);
   render();
@@ -383,7 +419,7 @@ function drawDock() {
     document.getElementById('fin').onclick = finishChat; return;
   }
   const disabled = !!cv.busy;
-  const label = cv.busy === 'think' ? '생각 중…' : cv.busy ? '듣는 중이에요 (상대 말)…' : listening ? '말하는 중… 끝나면 다시 눌러요' : cv.pendingHint ? '힌트를 보고 다시 말해 보세요' : '눌러서 영어로 말하기';
+  const label = cv.busy === 'think' ? '생각 중…' : cv.busy ? '듣는 중이에요 (상대 말)…' : listening ? '듣는 중… 다 말했으면 🎙️를 다시 눌러요' : cv.pendingHint ? '힌트를 보고 다시 말해 보세요' : '눌러서 영어로 말하기';
   host.innerHTML = `<div class="dock"><div class="dock-in">
     ${cv.confirm ? `<div class="confirm"><div class="muted">이렇게 말한 거 맞아요?</div><b>${esc(cv.confirm.text)}</b>
       <div><button class="btn small" id="cfYes">맞아요</button><button class="btn small ghost" id="cfNo">다시 말하기</button></div></div>` : ''}
@@ -418,7 +454,7 @@ async function onMic() {
     const r = await p;
     if (r.conf > 0 && r.conf < CONF_MIN) { cv.confirm = r; drawDock(); return; }
     drawDock(); sendLine(r.text);
-  } catch (e) { drawDock(); toast(e.message); }
+  } catch (e) { drawDock(); if (e.message !== 'canceled') toast(e.message); }
 }
 async function sendLine(text) {
   const cv = S.cv; if (cv.busy) return;
@@ -506,7 +542,7 @@ const norm = s => String(s || '').toLowerCase().replace(/[^a-z' ~]/g, ' ').repla
 
 /* ---------- 마무리 ---------- */
 function finishChat() {
-  const cv = S.cv; stopListening(); hush();
+  const cv = S.cv; cancelListening(); hush();
   cv.ended = true;
   const items = [];
   const push = (it, checked) => { if (!it.expression || items.find(x => norm(x.expression) === norm(it.expression))) return; items.push(Object.assign({ checked }, it)); };
@@ -633,7 +669,7 @@ async function showReviewItem(R) {
       <div class="dock"><div class="dock-in">
         <div class="row" style="justify-content:center;gap:18px"><button class="side" id="kb">⌨️</button>
         <button class="mic ${listening ? 'live' : ''}" id="mic">🎙️</button><button class="side" id="skip" title="모르겠어요">🤷</button></div>
-        <div class="center muted" style="margin-top:4px">${listening ? '말하는 중… 끝나면 다시 눌러요' : '영어로 말해서 답하기'}</div>
+        <div class="center muted" style="margin-top:4px">${listening ? '듣는 중… 다 말했으면 🎙️를 다시 눌러요' : '영어로 말해서 답하기'}</div>
         <div class="textin" id="tin" style="display:none"><input id="tx" placeholder="영어로 입력"><button class="btn small" id="txGo">보내기</button></div>
       </div></div>`;
     document.getElementById('back').onclick = () => go('home');
@@ -643,7 +679,7 @@ async function showReviewItem(R) {
     document.getElementById('mic').onclick = async () => {
       if (listening) return stopListening();
       const pr = listen(); draw();
-      try { confirmAnswer(await pr); } catch (e) { draw(); toast(e.message); }
+      try { confirmAnswer(await pr); } catch (e) { if (e.message === 'canceled') return; draw(); toast(e.message); }
     };
   };
   const confirmAnswer = r => {
@@ -703,7 +739,7 @@ function level() {
         ${msg || ''}</div>
       <div class="row" style="justify-content:center;gap:18px;margin-top:10px">
         <button class="mic ${listening ? 'live' : ''}" id="mic">🎙️</button></div>
-      <div class="center muted">${listening ? '말하는 중… 끝나면 다시 눌러요' : '눌러서 말하기'}</div>
+      <div class="center muted">${listening ? '듣는 중… 다 말했으면 🎙️를 다시 눌러요' : '눌러서 말하기'}</div>
       <div class="textin"><input id="ltx" placeholder="말하기가 어려우면 여기에 입력"><button class="btn small" id="ltxGo">입력</button></div>
       <details style="margin-top:20px"><summary class="muted">테스트 없이 직접 고를래요</summary>
         <div class="chips" style="margin-top:8px">${['초급1', '초급2', '초급3', '중급1', '중급2', '중급3'].map(l => `<button class="chip" data-lv="${l}">${l}</button>`).join('')}</div></details>`;
@@ -723,7 +759,7 @@ function level() {
       const pr = listen(); draw();
       try {
         answered(await pr);
-      } catch (e) { draw(); toast(e.message); }
+      } catch (e) { if (e.message === 'canceled') return; draw(); toast(e.message); }
     };
   };
   const finish = async () => {
