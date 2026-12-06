@@ -171,6 +171,10 @@ function tts_(text, voice) {
   return JSON.parse(resp.getContentText()).audioContent || null;
 }
 function testTTS() {
+  const key = PropertiesService.getScriptProperties().getProperty('GOOGLE_TTS_KEY');
+  const r = UrlFetchApp.fetch('https://texttospeech.googleapis.com/v1/voices?languageCode=en-US&key=' + encodeURIComponent(key), { muteHttpExceptions: true });
+  const names = r.getResponseCode() === 200 ? (JSON.parse(r.getContentText()).voices || []).map(v => v.name).filter(n => n.indexOf('Chirp3-HD') >= 0) : ['VOICES ' + r.getResponseCode()];
+  Logger.log('chirp3 voices: ' + names.join(','));
   const a = tts_("Hey there! What can I get started for you?", 'en-US-Chirp3-HD-Charon');
   Logger.log(a ? 'OK audio bytes(base64)=' + a.length : 'FAIL ' + PropertiesService.getScriptProperties().getProperty('LAST_TTS_ERR'));
   Logger.log('this month chars: ' + PropertiesService.getScriptProperties().getProperty('TTS_CHARS_' + today_().slice(0, 7)));
