@@ -89,7 +89,8 @@ function doGet(e) {
 /* ---------- 장면 대화 1턴: 상대 대사 + 피드백을 JSON 한 번에 ---------- */
 function chat_(b) {
   const scene = b.scene || {};
-  const level = getProfile_().level || '중급1';
+  const prof = getProfile_();
+  const level = prof.level || '중급1';
   const system = [
     {
       type: 'text',
@@ -124,7 +125,9 @@ PLACE: ${scene.place || ''}
 CHARACTER: ${scene.character || ''}
 CHARACTER GOAL: ${scene.goal || ''}
 LEARNER ROLE: ${scene.learnerRole || ''}
-MISSION EXPRESSIONS: ${(scene.missions || []).join(' | ')}
+MISSION EXPRESSIONS (the learner should try to use these): ${(scene.missions || []).map(m => (m && m.en) || m).join(' | ')}
+Create natural chances for the learner to use the mission expressions, but do not say them yourself first.
+DIFFICULTY FOR LEVEL ${level}: ${levelRule_(level)}${prof.weak_tags ? '\nLEARNER WEAK POINTS (watch these first in feedback): ' + String(prof.weak_tags).split('|').join(', ') : ''}
 TWIST: ${scene.twist || ''}
 HINTS ENABLED: ${b.hintsOn === false ? 'no' : 'yes'}
 RETRY OF PREVIOUS HINT: ${b.isRetry ? 'yes' : 'no'}
@@ -180,6 +183,13 @@ function testTTS() {
   Logger.log('this month chars: ' + PropertiesService.getScriptProperties().getProperty('TTS_CHARS_' + today_().slice(0, 7)));
 }
 
+function levelRule_(lv) {
+  if (/초급[12]/.test(lv)) return 'Keep each reply to 1-2 very short sentences (max ~8 words each), only high-frequency everyday words, no idioms or slang, speak simply and clearly.';
+  if (/초급3|중급1/.test(lv)) return 'Keep replies to 1-2 short sentences (max ~12 words each), common everyday words and only very common phrasal verbs; at most one casual expression per reply.';
+  if (/중급2/.test(lv)) return 'Natural casual replies of 1-3 sentences; common idioms and phrasal verbs are fine.';
+  return 'Fully natural native-speaker casual English, 1-3 sentences; idioms, phrasal verbs and light slang are welcome.';
+}
+
 /* ---------- 오답노트 저장 ---------- */
 function saveNotes_(items) {
   return withLock_(() => {
@@ -217,7 +227,7 @@ function reviewPrompt_(noteId) {
   const n = rows_('notes').find(r => r.id === noteId);
   if (!n) throw new Error('note_not_found');
   const sys = [{ type: 'text', text:
-`Create ONE new everyday situation (different from the original) where a Korean learner should naturally say the target English expression. Return ONLY JSON: {"situation_ko": "...(한국어 2문장 이내, 누가/어디서/무슨 상황)", "ask_ko": "...(무엇을 영어로 말해야 하는지 한 줄)", "model_answer": "...(natural spoken English using the expression)"}` }];
+`Create ONE new everyday situation (different from the original) where a Korean learner should naturally say the target English expression. Return ONLY JSON: {"situation_ko": "...(한국어 2문장 이내, 누가/어디서/무슨 상황)", "ask_ko": "...(무엇을 영어로 말해야 하는지 한 줄. 목표 표현을 한국어로 직역해서 알려주지 말 것 — 상황과 하고 싶은 말의 의도만)", "model_answer": "...(natural spoken English using the expression)"}` }];
   const msg = [{ role: 'user', content: `Target expression: ${n.expression}\nMeaning: ${n.meaning}\nOriginal line: ${n.scene_line}` }];
   return Object.assign({ noteId: n.id, expression: n.expression }, parseJson_(claude_(MODEL_LIGHT, sys, msg, 300)));
 }
@@ -313,7 +323,8 @@ function getState_() {
     streakNow: streakNow_(p),
     ttsOn: !!PropertiesService.getScriptProperties().getProperty('GOOGLE_TTS_KEY'),
     todaySessions: rows_('sessions').filter(r => r.date === today_()).length,
-    todayReviews: rows_('reviews').filter(r => r.date === today_()).length
+    todayReviews: rows_('reviews').filter(r => r.date === today_()).length,
+    todayMinutes: rows_('sessions').filter(r => r.date === today_()).reduce((a, r) => a + (Number(r.minutes) || 0), 0)
   };
 }
 
