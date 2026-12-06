@@ -152,15 +152,24 @@ function listen() {
     };
     const startOne = () => {
       const r = new SR(); sess.rec = r; window._rec = r;
-      r.lang = 'en-US'; r.interimResults = true; r.maxAlternatives = 1; r.continuous = false;
+      /* continuous: 한 번 켜서 오래 듣기 → 다시 켤 일이 줄어 「띵」 소리도 줄어든다.
+       * 안드로이드는 결과를 누적해서 중복으로 주는 경우가 있어 매번 전체를 다시 계산한다. */
+      r.lang = 'en-US'; r.interimResults = true; r.maxAlternatives = 1; r.continuous = true;
+      let cur = '', curInter = '', curConfs = [];
       r.onresult = e => {
-        let fin = '', inter = '';
-        for (let i = e.resultIndex; i < e.results.length; i++) {
-          const a = e.results[i][0];
-          if (e.results[i].isFinal) { fin += a.transcript; if (a.confidence) sess.confs.push(a.confidence); }
-          else inter += a.transcript;
+        let acc = '', inter = ''; const confs = [];
+        for (let i = 0; i < e.results.length; i++) {
+          const a = e.results[i][0], t = (a.transcript || '').trim(); if (!t) continue;
+          if (e.results[i].isFinal) {
+            const al = acc.toLowerCase(), tl = t.toLowerCase();
+            if (acc && tl.startsWith(al)) acc = t;
+            else if (!al.endsWith(tl)) acc = (acc + ' ' + t).trim();
+            if (a.confidence) confs.push(a.confidence);
+          } else inter = t;
         }
-        if (fin.trim()) { sess.parts.push(fin.trim()); sess.interim = ''; } else sess.interim = inter.trim();
+        if (inter && acc && inter.toLowerCase().startsWith(acc.toLowerCase())) inter = inter.slice(acc.length).trim();
+        cur = acc; curInter = inter; curConfs = confs;
+        sess.interim = (cur + ' ' + curInter).trim();
         liveBox(sess.parts.concat(sess.interim ? [sess.interim] : []).join(' '));
       };
       r.onerror = e => {
@@ -168,7 +177,9 @@ function listen() {
         /* no-speech, aborted, network 등은 무시하고 다시 듣기 */
       };
       r.onend = () => {
-        if (sess.interim) { sess.parts.push(sess.interim); sess.interim = ''; }
+        const piece = (cur + ' ' + curInter).trim();
+        if (piece) sess.parts.push(piece);
+        sess.confs.push(...curConfs); sess.interim = '';
         if (sess.stopped || Date.now() - sess.t0 > 90000) return finish();
         setTimeout(() => { if (sess.stopped) finish(); else { try { startOne(); } catch (e) { finish(); } } }, 150);
       };
