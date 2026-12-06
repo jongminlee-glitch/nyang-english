@@ -96,6 +96,7 @@ function pickVoice() {
 }
 window._utt = null; window._rec = null;
 let speaking = false;
+function hush() { try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) {} }
 function speak(text) {
   return new Promise(res => {
     if (!('speechSynthesis' in window) || !text) return res();
@@ -125,7 +126,7 @@ function listen() {
     if (!SR) return rej(new Error('이 브라우저는 음성 인식을 지원하지 않아요. 키보드로 입력해 주세요'));
     listening = { pending: true, stop() {} };
     try { await ensureMic(); } catch (e) { listening = null; return rej(e); }
-    speechSynthesis.cancel();
+    hush();
     await sleep(300);
     const r = new SR(); window._rec = r;
     r.lang = 'en-US'; r.interimResults = false; r.maxAlternatives = 1; r.continuous = false;
@@ -150,7 +151,7 @@ const played = () => store.get('played', {});   // { sceneId: 'YYYY-MM-DD' }
 function markPlayed(id) { const p = played(); p[id] = todayKST(); store.set('played', p); }
 
 function go(screen, arg) {
-  stopListening(); speechSynthesis.cancel();
+  stopListening(); hush();
   S.screen = screen; S.arg = arg;
   window.scrollTo(0, 0);
   render();
@@ -171,6 +172,23 @@ function render() {
   f(S.arg);
 }
 
+/* ---------- 인앱 브라우저(카톡 등) 안내 ---------- */
+const UA = navigator.userAgent || '';
+const inApp = /KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|Line\/|DaumApps|everytimeApp/i.test(UA) || !('speechSynthesis' in window) || !SR;
+function chromeLink() {
+  const u = location.href.replace(/^https?:\/\//, '');
+  return /KAKAOTALK/i.test(UA) ? 'kakaotalk://web/openExternal?url=' + encodeURIComponent(location.href)
+    : 'intent://' + u + '#Intent;scheme=https;package=com.android.chrome;end';
+}
+function inAppBanner() {
+  if (!inApp) return '';
+  return `<div class="card" style="border-color:#E2574C;background:#FFF1EE">
+    <b>⚠️ 이 화면에서는 음성이 안 돼요</b>
+    <p class="muted" style="margin:4px 0 8px">카카오톡 같은 앱 안의 브라우저는 마이크·영어 음성을 지원하지 않아요. <b>크롬</b>으로 열어 주세요.</p>
+    <a class="btn teal" href="${chromeLink()}" style="text-decoration:none">크롬으로 열기</a>
+    <p class="muted" style="margin:4px 0 0;font-size:13px">안 되면: 오른쪽 위 ⋮ 메뉴 → "다른 브라우저로 열기"</p></div>`;
+}
+
 /* ---------- 로그인 ---------- */
 function login() {
   $app.innerHTML = `
@@ -178,6 +196,7 @@ function login() {
     <div class="center">${cat(120)}</div>
     <h1 class="center" style="font-size:30px;margin:8px 0 4px">냥이 영어회화</h1>
     <p class="center muted">말하면서 배우는 구어체 영어</p>
+    ${inAppBanner()}
     <div class="card">
       <input id="pwIn" class="field" type="password" placeholder="앱 비밀번호" autocomplete="current-password">
       <button class="btn" id="pwGo">시작하기</button>
@@ -218,6 +237,7 @@ async function home() {
       <span class="pill" title="연속 학습일">🔥 ${streak}일</span>
       <span class="pill" title="츄르 쉴드: 하루 빠져도 연속 기록을 지켜 줘요">🐟 ${shields}</span></div>
     <div class="xbanner">🎄 메리 캣마스! 12월 한정 크리스마스 스킨</div>
+    ${inAppBanner()}
     ${coach(msg)}
     ${st && !st.profile.level ? `<button class="btn teal" id="lvBtn">🎙️ 레벨 테스트 (3문장, 2분)</button>` : ''}
     ${due > 0 ? `<button class="btn" id="rvBtn">📒 오늘의 복습 ${due}개</button>` : ''}
@@ -486,7 +506,7 @@ const norm = s => String(s || '').toLowerCase().replace(/[^a-z' ~]/g, ' ').repla
 
 /* ---------- 마무리 ---------- */
 function finishChat() {
-  const cv = S.cv; stopListening(); speechSynthesis.cancel();
+  const cv = S.cv; stopListening(); hush();
   cv.ended = true;
   const items = [];
   const push = (it, checked) => { if (!it.expression || items.find(x => norm(x.expression) === norm(it.expression))) return; items.push(Object.assign({ checked }, it)); };
