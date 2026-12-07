@@ -59,6 +59,8 @@ function doPost(e) {
       case 'state':        return out_({ ok: true, data: getState_() });
       case 'setLevel':     setProfile_({ level: String(body.level || '') }); return out_({ ok: true });
       case 'chat':         return out_({ ok: true, data: chat_(body) });
+      case 'talk':         return out_({ ok: true, data: talk_(body) });
+      case 'ping':         return out_({ ok: true, data: { t: Date.now() } });
       case 'saveNotes':    return out_({ ok: true, data: saveNotes_(body.notes || []) });
       case 'endSession':   return out_({ ok: true, data: endSession_(body.session || {}) });
       case 'reviewItems':  return out_({ ok: true, data: reviewItems_(body.limit || 8, body.offset || 0) });
@@ -88,6 +90,15 @@ function doGet(e) {
 }
 
 /* ---------- 장면 대화 1턴: 상대 대사 + 피드백을 JSON 한 번에 ---------- */
+/* 녹음 → 글자 → 대화를 한 번의 요청으로 (왕복 1회 절약). 인식이 불확실하면 글자만 돌려주고 확인을 받는다. */
+function talk_(b) {
+  const st = stt_(b.audio || '', b.mime || '', b.phrases || [], b.rate);
+  if (!st.text) return { stt: st };
+  if (b.confirmAlways || st.conf < 0.7) return { stt: st };
+  const hist = (b.history || []).concat([{ role: 'user', content: st.text }]);
+  const d = chat_(Object.assign({}, b, { history: hist, asrConf: st.conf, asrAlts: st.alts }));
+  return { stt: st, chat: d };
+}
 function chat_(b) {
   const scene = b.scene || {};
   const prof = getProfile_();
