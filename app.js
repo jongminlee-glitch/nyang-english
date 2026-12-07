@@ -5,7 +5,7 @@
 'use strict';
 
 const API = 'https://script.google.com/macros/s/AKfycbynbhC9RDS5oTgbVjhnOQm69_8FocCBmzSaYEgHqUrf7Z8gomWt7EC_P_GaHY_ICBoavg/exec';
-const VERSION = 'MVP 1.3';
+const VERSION = 'MVP 1.4';
 const MAX_TURNS = 6, TWIST_TURN = 3, CONF_MIN = 0.7, REVIEW_BATCH = 8;
 
 /* ---------- 작은 도우미 ---------- */
@@ -98,7 +98,8 @@ function pickVoice() {
 }
 window._utt = null; window._rec = null;
 let speaking = false;
-function hush() { stopAudio(); try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) {} }
+let hushGen = 0;
+function hush() { hushGen++; stopAudio(); try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) {} }
 /* ---------- 고품질 음성 (서버의 Google Chirp 3 HD) → 실패하면 폰 음성 ---------- */
 const DEFAULT_VOICE = 'en-US-Chirp3-HD-Aoede';
 const ttsCache = new Map();   // key -> Promise<base64|null>
@@ -132,9 +133,12 @@ function playB64(b64, maxMs) {
 async function speak(text, voice) {
   if (!text) return;
   if (listening) { toast('말하는 중에는 소리를 재생하지 않아요'); return; }
+  const gen = hushGen;
   if (cloudOn()) {
     const b64 = await Promise.race([prefetchTTS(text, voice), sleep(5000).then(() => null)]);
+    if (gen !== hushGen || listening) return;   // 기다리는 사이 끊었거나 말하기 시작함
     if (b64 && await playB64(b64, 4000 + text.length * 120)) return;
+    if (gen !== hushGen || listening) return;
   }
   return speakDevice(text);
 }
@@ -240,7 +244,7 @@ function sttHints() {
 function blobToB64(blob) {
   return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1] || ''); fr.onerror = rej; fr.readAsDataURL(blob); });
 }
-function listenRec(hints) {
+function listenRec(hints, raw) {
   return new Promise(async (res, rej) => {
     if (sttBusy) return rej(new Error('canceled'));
     const sess = { stopped: false, canceled: false, done: false, t0: Date.now(), rec: null, stream: null,
@@ -249,7 +253,7 @@ function listenRec(hints) {
     listening = sess;
     hush();
     let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } }); }
     catch (e) { if (listening === sess) listening = null; return rej(new Error('마이크 권한이 필요해요. 주소창 옆 자물쇠에서 마이크를 허용해 주세요')); }
     sess.stream = stream; micReady = true;
     if (sess.stopped) { stream.getTracks().forEach(t => t.stop()); if (listening === sess) listening = null; return rej(new Error('canceled')); }
@@ -280,6 +284,7 @@ function listenRec(hints) {
       if (sess.canceled) { liveBox(null); return rej(new Error('canceled')); }
       const blob = new Blob(chunks, { type: rec.mimeType || mime || 'audio/webm' });
       if (Date.now() - sess.t0 < 700 || blob.size < 1200) { liveBox(null); return rej(new Error('잘 못 들었어요. 다시 말해 볼까요?')); }
+      if (raw) { liveBox(null); try { return res({ b64: await blobToB64(blob), mime: blob.type }); } catch (e) { return rej(new Error('녹음을 읽지 못했어요. 다시 말해 주세요')); } }
       sttBusy = true; liveBox('⏳ 글자로 바꾸는 중…', true); if (S.screen === 'chat' && S.cv) drawDock();
       try {
         const b64 = await blobToB64(blob);
@@ -296,7 +301,7 @@ function listenRec(hints) {
     liveBox('녹음 중 0초 · 쉬어도 계속 녹음돼요. 다 말했으면 🎙️', true);
   });
 }
-function stopListening() { if (listening) listening.stop(); }
+function stopListening() { if (listening && Date.now() - (listening.t0 || 0) >= 350) listening.stop(); }
 function cancelListening() { const l = listening; listening = null; liveBox(null); if (l) l.cancel(); }
 
 /* ---------- 상태 ---------- */
@@ -376,13 +381,13 @@ function todaysScene() {
   const d = Number(todayKST().replace(/-/g, ''));
   return fresh.length ? pool[d % pool.length] : pool[0];
 }
-function goalDone(st) { return (st.todaySessions > 0 && st.dueCount === 0) || (Number(st.todayMinutes) || 0) >= 10; }
+function goalDone(st) { return st.todaySessions > 0 && !(Number(st.dueCount) > 0); }
 function progressHtml(st) {
   const mins = Number(st.todayMinutes) || 0, pct = Math.min(100, Math.round(mins / 10 * 100));
   return `<div class="card" style="padding:12px 14px">
     <div class="row" style="justify-content:space-between"><b>오늘의 목표</b><span class="muted">${goalDone(st) ? '달성 🎉' : '10분 · 복습 + 장면 1개'}</span></div>
-    <div style="height:10px;border-radius:6px;background:var(--line);margin:8px 0 6px;overflow:hidden"><div style="height:100%;width:${goalDone(st) ? 100 : pct}%;background:var(--orange)"></div></div>
-    <div class="muted" style="font-size:14px">${st.dueCount === 0 ? '✅' : '⬜'} 복습 ${st.todayReviews}개${st.dueCount ? ` (남은 ${st.dueCount})` : ''} · ${st.todaySessions ? '✅' : '⬜'} 장면 ${st.todaySessions}개 · ${mins}분</div></div>`;
+    <div style="height:10px;border-radius:6px;background:var(--line);margin:8px 0 6px;overflow:hidden"><div style="height:100%;width:${goalDone(st) ? 100 : Math.min(90, pct)}%;background:var(--orange)"></div></div>
+    <div class="muted" style="font-size:14px">${!(Number(st.dueCount) > 0) ? '✅' : '⬜'} 복습 ${Number(st.todayReviews) || 0}개${Number(st.dueCount) > 0 ? ` (남은 ${st.dueCount})` : ''} · ${st.todaySessions ? '✅' : '⬜'} 장면 ${Number(st.todaySessions) || 0}개 · ${mins}분</div></div>`;
 }
 async function home() {
   const st = S.state;
@@ -459,6 +464,7 @@ function intro(id) {
     </div>
     <button class="btn" id="start">🎙️ 대화 시작</button>`;
   prefetchTTS(sc.opening, sc.voice);
+  api('ping', {}, 15000).catch(() => {});
   document.getElementById('back').onclick = () => go('places');
   $app.querySelectorAll('[data-say]').forEach(b => b.onclick = () => speak(sc.missions[b.dataset.say].en.replace(/~/g, 'something')));
   const practiced = {};
@@ -469,9 +475,11 @@ function intro(id) {
     try {
       const r = await listen();
       const ok = missionHit(m.en, r.text) || similar(r.text, m.en.replace(/~/g, ' ')) >= 0.6;
+      if (!b.isConnected) return;
       if (ok) { practiced[i] = true; document.getElementById('pok' + i).textContent = '✅'; toast('좋아요! ✓'); }
       else toast('이렇게 들렸어요: ' + r.text + ' — 한 번 더!', 3500);
-    } catch (e) { if (e.message !== 'canceled') toast(e.message); }
+    } catch (e) { if (e.message !== 'canceled' && b.isConnected) toast(e.message); }
+    if (S.screen !== 'intro' || !b.isConnected) return;
     b.textContent = '🎙️';
     const n = Object.keys(practiced).length;
     document.getElementById('start').textContent = `🎙️ 대화 시작${n ? ` (따라 말하기 ${n}/${sc.missions.length})` : ''}`;
@@ -538,7 +546,7 @@ function drawMsgs(scroll) {
     if (m.who === 'fb') return fbHtml(m, i);
     if (m.who === 'sys') return `<div class="muted center" style="font-size:13px">${m.html}</div>`;
     return '';
-  }).join('') + (cv.busy === 'think' ? `<div class="typing">${cat(34, { mood: 'think' })}<span class="dots"><span></span><span></span><span></span></span> ${esc(name)}가 생각 중…</div>` : '');
+  }).join('') + (cv.busy === 'think' ? `<div class="typing">${cat(34, { mood: 'think' })}<span class="dots"><span></span><span></span><span></span></span> ${cv.hearing ? '알아듣고 답하는 중…' : esc(name) + '가 생각 중…'}</div>` : '');
   box.querySelectorAll('[data-w]').forEach(w => w.onclick = () => pickWord(+w.dataset.i, w.dataset.w));
   box.querySelectorAll('[data-wsave]').forEach(b => b.onclick = () => saveWord());
   box.querySelectorAll('[data-wsay]').forEach(b => b.onclick = () => speak(cv.wordPick.word));
@@ -577,12 +585,14 @@ async function pickWord(i, word) {
   drawMsgs(false);
   try {
     const r = await api('translate', { text: `Word: "${word}"\nIn this line: "${line}"\n(Give the Korean meaning of the word as used here, in a few words.)` });
-    if (cv.wordPick === p) { p.ko = r.ko; drawMsgs(false); }
-  } catch (e) { toast(e.message); }
+    p.ko = r.ko || '';
+    const sv = cv.saves.find(x => x.picked && norm(x.expression) === norm(word)); if (sv && !sv.meaning_ko) sv.meaning_ko = p.ko;
+    if (cv.wordPick === p && S.cv === cv) drawMsgs(false);
+  } catch (e) { p.ko = '뜻을 못 찾았어요'; if (cv.wordPick === p && S.cv === cv) drawMsgs(false); }
 }
 function saveWord() {
   const cv = S.cv, p = cv.wordPick; if (!p) return;
-  if (!p.saved) { cv.saves.push({ expression: p.word, meaning_ko: p.ko || '', type: 'word', picked: true, sceneLine: p.line }); p.saved = true; toast('마무리할 때 오답노트에 넣을게요'); }
+  if (!p.saved) { cv.saves.push({ expression: p.word, meaning_ko: p.ko && p.ko !== '뜻을 못 찾았어요' ? p.ko : '', type: 'word', picked: true, sceneLine: p.line }); p.saved = true; toast('마무리할 때 오답노트에 넣을게요'); }
   drawMsgs(false);
 }
 /* 교정 문장 따라 말하기 (서버 호출 없음) */
@@ -594,10 +604,15 @@ function similar(a, b) {
   return hit / Math.max(A.length, B.length);
 }
 async function repeatAfter(i) {
-  const cv = S.cv, m = cv.ui[i]; if (!m || cv.busy || listening) return;
-  const target = m.better; cv.repeating = i; drawDock();
+  const cv = S.cv, m = cv.ui[i]; if (!m) return;
+  if (cv.repeating === i && listening) { stopListening(); return; }
+  if (listening || cv.busy === 'think') return;
+  if (cv.busy) { hush(); await sleep(80); cv.busy = false; }
+  const target = m.better; cv.repeating = i;
+  const p = listen(); drawDock();
   try {
-    const r = await listen(); cv.repeating = null;
+    const r = await p; cv.repeating = null;
+    if (S.cv !== cv) return;
     const ok = similar(r.text, target) >= 0.75;
     m.repeated = ok; m.repeatHeard = r.text;
     toast(ok ? '좋아요! 그대로 따라 했어요 ✓' : '조금 달라요. 한 번 더 해 볼까요?');
@@ -614,11 +629,12 @@ function fbHtml(m, i) {
 }
 function drawDock() {
   const cv = S.cv, host = document.getElementById('dockHost'); if (!host || !cv) return;
+  const oldTx = document.getElementById('tx'), keep = oldTx ? { v: oldTx.value, f: document.activeElement === oldTx, a: oldTx.selectionStart, b: oldTx.selectionEnd } : null;
   if (cv.ended) {
     host.innerHTML = `<div class="dock"><div class="dock-in"><button class="btn" id="fin">🐾 마무리하고 표현 저장하기</button></div></div>`;
     document.getElementById('fin').onclick = finishChat; return;
   }
-  const disabled = cv.busy === 'think' || cv.repeating != null || sttBusy;
+  const disabled = cv.busy === 'think' || sttBusy;
   const label = sttBusy ? '글자로 바꾸는 중…' : cv.repeating != null ? (listening ? '따라 말하는 중… 끝나면 다시 눌러요' : '') : cv.busy === 'think' ? '생각 중…' : cv.busy ? '상대가 말하는 중 · 눌러서 끊고 말하기' : listening ? '듣는 중… 다 말했으면 🎙️를 다시 눌러요' : cv.confirm ? '맞으면 보내기, 아니면 고쳐서 보내요' : cv.pendingHint ? '힌트를 보고 다시 말해 보세요' : '눌러서 영어로 말하기';
   host.innerHTML = `<div class="dock"><div class="dock-in">
     ${cv.confirm ? `<div class="confirm"><div class="muted">이렇게 말한 거 맞아요?</div><textarea class="field" id="cfTx" rows="1" style="font-weight:700;resize:vertical;min-height:44px">${esc(cv.confirm.text)}</textarea>
@@ -631,6 +647,8 @@ function drawDock() {
     <div class="center muted dock-label" style="margin-top:4px">${label}</div>
     ${cv.textMode && !cv.confirm ? `<div class="textin"><input id="tx" placeholder="영어로 입력" autocomplete="off" autocapitalize="sentences"><button class="btn small" id="txGo" ${disabled ? 'disabled' : ''}>보내기</button></div>` : ''}
   </div></div>`;
+  const nt = document.getElementById('tx');
+  if (nt && keep) { nt.value = keep.v; if (keep.f) { nt.focus(); try { nt.setSelectionRange(keep.a, keep.b); } catch (e) {} } }
   document.getElementById('mic').onclick = () => (cv.repeating != null ? (listening && stopListening()) : onMic());
   document.getElementById('kb').onclick = () => { cv.textMode = !cv.textMode; drawDock(); const t = document.getElementById('tx'); if (t) t.focus(); };
   document.getElementById('endBtn').onclick = () => { if (cv.turns === 0 || confirm('여기서 대화를 마무리할까요?')) finishChat(); };
@@ -645,9 +663,9 @@ function drawDock() {
   }
   const tx = document.getElementById('tx');
   if (tx) {
-    const send = () => { const v = tx.value.trim(); if (v && cv.busy !== 'think') sendLine(v, { conf: 1, alts: [] }); };
+    const send = () => { const v = tx.value.trim(); if (v && cv.busy !== 'think') { tx.value = ''; sendLine(v, { conf: 1, alts: [] }); } };
     document.getElementById('txGo').onclick = send;
-    tx.onkeydown = e => { if (e.key === 'Enter') send(); };
+    tx.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) send(); };
   }
 }
 async function onMic() {
@@ -655,6 +673,7 @@ async function onMic() {
   if (listening) { if (Date.now() - listening.t0 < 350) return; stopListening(); return; }
   if (cv.busy) { hush(); await sleep(80); cv.busy = false; }   // 상대 말 끊고 말하기
   cv.confirm = null;
+  if (useRecorder()) return onMicTalk(cv);
   const p = listen(); drawDock();
   try {
     const r = await p;
@@ -662,8 +681,32 @@ async function onMic() {
     drawDock(); sendLine(r.text, r);
   } catch (e) { drawDock(); if (e.message !== 'canceled') toast(e.message); }
 }
-async function sendLine(text, asr) {
-  const cv = S.cv; if (cv.busy === 'think') return;
+/* 녹음 방식: 녹음 → (서버에서) 글자 변환 + 대화를 한 번에 */
+async function onMicTalk(cv) {
+  const p = listenRec(sttHints(), true); drawDock();
+  let rec;
+  try { rec = await p; } catch (e) { drawDock(); if (e.message !== 'canceled') toast(e.message); return; }
+  if (S.cv !== cv || cv.dead) return;
+  cv.busy = 'think'; cv.hearing = true; drawMsgs(); drawDock();
+  let r;
+  try {
+    r = await api('talk', { audio: rec.b64, mime: rec.mime, phrases: sttHints(), confirmAlways: !!prefs.confirmAlways,
+      scene: Object.assign({}, cv.sc, { maxTurns: MAX_TURNS, twistTurn: TWIST_TURN }), history: cv.history, hintsOn: prefs.hints,
+      isRetry: !!cv.pendingHint, tts: false }, 60000);
+  } catch (e) {
+    if (S.cv !== cv || cv.dead) return;
+    cv.busy = false; cv.hearing = false; drawMsgs(); drawDock();
+    toast('잘 전달되지 않았어요. 다시 말해 주세요', 3500); return;
+  }
+  if (S.cv !== cv || cv.dead) return;
+  cv.busy = false; cv.hearing = false;
+  const st = r.stt || {};
+  if (!st.text) { drawMsgs(); drawDock(); toast('잘 못 들었어요. 조금 더 크게 다시 말해 볼까요?'); return; }
+  if (!r.chat) { cv.confirm = { text: st.text, conf: st.conf || 0.5, alts: st.alts || [] }; drawMsgs(); drawDock(); return; }
+  sendLine(st.text, { conf: st.conf, alts: st.alts || [] }, r.chat);
+}
+async function sendLine(text, asr, pre) {
+  const cv = S.cv; if (cv.busy === 'think' && !pre) return;
   cancelListening(); hush(); cv.busy = false;
   const snap = { missions: Object.assign({}, cv.missionsUsed), saves: cv.saves.length, words: cv.words, hints: cv.hints };
   const isRetry = !!cv.pendingHint, savedHint = cv.pendingHint;
@@ -675,9 +718,9 @@ async function sendLine(text, asr) {
   cv.busy = 'think'; drawMsgs(); drawDock();
   let d;
   try {
-    d = await api('chat', { scene: Object.assign({}, cv.sc, { maxTurns: MAX_TURNS, twistTurn: TWIST_TURN }),
+    d = pre || await api('chat', { scene: Object.assign({}, cv.sc, { maxTurns: MAX_TURNS, twistTurn: TWIST_TURN }),
       history: cv.history, hintsOn: prefs.hints, isRetry,
-      tts: cloudOn(), asrConf: asr && asr.conf ? asr.conf : null, asrAlts: asr && asr.alts ? asr.alts : [] });
+      tts: false, asrConf: asr && asr.conf ? asr.conf : null, asrAlts: asr && asr.alts ? asr.alts : [] });
   } catch (e) {
     if (cv.dead || S.cv !== cv) return;
     cv.history.pop(); cv.ui.pop(); cv.busy = false;
@@ -729,6 +772,7 @@ async function applyReply(d, said, wasRetry) {
   if (d.asr_suspect && !(lastMe && lastMe.heard)) cv.ui.push({ who: 'sys', html: '🎤 인식이 이상했다면 내 말풍선의 <b>인식 오류</b>를 눌러 다시 말해도 돼요' });
   const dNoAudio = Object.assign({}, d); delete dNoAudio.audio;
   cv.history.push({ role: 'assistant', content: JSON.stringify(dNoAudio) });
+  if (d.audio) putTTS(d.reply, cv.sc.voice, d.audio); else prefetchTTS(d.reply, cv.sc.voice);
   cv.turns++;
   cv.ui.push({ who: 'them', text: d.reply || '…' });
   if (d.end || cv.turns >= MAX_TURNS) cv.ended = true;
@@ -752,7 +796,7 @@ function asrUndo(i) {
   if (cv.pendingHint) { cv.pendingHint = null; }
   else if (hadReply) { cv.history.splice(-2, 2); cv.turns = Math.max(0, cv.turns - 1); cv.ended = false; }
   else { /* 힌트 대기 중이면 히스토리에 아직 없음 */ }
-  if (m.snap) { cv.missionsUsed = m.snap.missions; cv.saves.length = m.snap.saves; cv.words = m.snap.words; cv.hints = m.snap.hints; }
+  if (m.snap) { cv.missionsUsed = m.snap.missions; cv.saves = cv.saves.filter((x, k) => k < m.snap.saves || x.picked); cv.words = m.snap.words; cv.hints = m.snap.hints; }
   drawChat(); toast('다시 말해 주세요. 이 줄은 기록에서 뺐어요');
 }
 async function translateMsg(i) {
@@ -814,7 +858,8 @@ function summary(cv) {
       if (cv.turns === 0) { if (added) toast(`오답노트에 ${added}개 저장했어요`); return go('home'); }
       const st = await api('endSession', { session: { lang: 'en', sceneId: cv.sc.id, turns: cv.turns, words: cv.words, hints: cv.hints,
         missionUsed: Object.keys(cv.missionsUsed), skipped: cv.sc.missions.length - Object.keys(cv.missionsUsed).length, asrFlags: cv.asrFlags, minutes: mins } });
-      markPlayed(cv.sc.id); S.state = null;
+      markPlayed(cv.sc.id); S.state = null; cv.sessionDone = true;
+      if (S.screen !== 'summary' || S.arg !== cv) return;
       $app.innerHTML = `<div style="height:6vh"></div><div class="center">${cat(120)}</div>
         <div class="big">🔥 ${st.streak}일</div>
         <p class="center">연속 학습 ${st.streak}일째다냥!${st.shields ? ` 츄르 쉴드 🐟 ${st.shields}개 보유 중.` : ''}</p>
@@ -883,6 +928,7 @@ function prefetchPrompt(R, i) {
 }
 async function showReviewItem(R) {
   if (S.screen !== 'review') return;
+  cancelListening(); hush();
   const it = R.items[R.idx]; if (!it) return reviewDone(R);
   prefetchPrompt(R, R.idx); prefetchPrompt(R, R.idx + 1);
   $app.innerHTML = `<div class="top"><button class="side" id="back">←</button><h1>📒 복습 ${R.done + 1}/${Math.min(R.total, R.done + R.items.length - R.idx)}</h1></div>
@@ -907,6 +953,7 @@ async function showReviewItem(R) {
     document.getElementById('back').onclick = () => go('home');
     document.getElementById('kb').onclick = () => { const t = document.getElementById('tin'); t.style.display = t.style.display === 'none' ? 'flex' : 'none'; document.getElementById('tx').focus(); };
     document.getElementById('txGo').onclick = () => { const v = document.getElementById('tx').value.trim(); if (v) confirmAnswer({ text: v, conf: 1 }); };
+    document.getElementById('tx').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); document.getElementById('txGo').click(); } };
     document.getElementById('skip').onclick = () => grade({ text: "(I don't know)", conf: 1 });
     document.getElementById('mic').onclick = async () => {
       if (listening) return stopListening();
@@ -995,7 +1042,7 @@ function level() {
         <div class="chips" style="margin-top:8px">${['초급1', '초급2', '초급3', '중급1', '중급2', '중급3'].map(l => `<button class="chip" data-lv="${l}">${l}</button>`).join('')}</div></details>`;
     document.getElementById('back').onclick = () => go('home');
     $app.querySelectorAll('[data-lv]').forEach(b => b.onclick = async () => {
-      try { await api('setLevel', { level: b.dataset.lv }); S.state = null; toast(b.dataset.lv + '로 설정했어요'); go('home'); } catch (e) { toast(e.message); }
+      try { await api('setLevel', { level: b.dataset.lv }); S.state = null; toast(b.dataset.lv + '로 설정했어요'); if (S.screen === 'level') go('home'); } catch (e) { toast(e.message); }
     });
     const answered = r => {
         draw(`<div class="confirm" style="margin-top:10px"><div class="muted">내 답</div><textarea class="field" id="lvTx" rows="2" style="font-weight:700;resize:vertical">${esc(r.text)}</textarea>
@@ -1016,6 +1063,8 @@ function level() {
     $app.innerHTML = `<div style="height:8vh"></div>${coach('듣고 있다냥… 레벨 계산 중!', 'think')}`;
     try {
       const r = await api('levelGrade', { answers: L.answers });
+      S.state = null;
+      if (S.screen !== 'level') { toast('레벨을 ' + (r.level || '') + '(으)로 정했어요'); return; }
       if (/초급/.test(r.level || '') && prefs.rate > 0.85) { prefs.rate = 0.85; savePrefs(); }
       S.state = null;
       $app.innerHTML = `<div style="height:5vh"></div><div class="center">${cat(110)}</div>
@@ -1025,7 +1074,7 @@ function level() {
         <p class="muted center">이 레벨에 맞춰 상대역 말 속도와 단어를 조절할게요. 설정에서 다시 할 수 있어요.</p>
         <button class="btn" id="h">시작하기</button>`;
       document.getElementById('h').onclick = () => go('home');
-    } catch (e) { toast(e.message); go('home'); }
+    } catch (e) { toast(e.message); if (S.screen === 'level') go('home'); }
   };
   draw();
 }
@@ -1068,11 +1117,13 @@ function settings() {
 /* ---------- 안드로이드 뒤로가기 ---------- */
 window.addEventListener('popstate', () => {
   if (S.screen === 'home' || S.screen === 'login') return;            // 홈에서는 원래대로 나가기
+  if (S.screen === 'chat' && S.cv && S.cv.ended && S.cv.turns > 0) { try { history.pushState({ s: 'chat' }, ''); } catch (e) {} finishChat(); return; }
   if (S.screen === 'chat' && S.cv && !S.cv.ended && S.cv.turns > 0) {
     try { history.pushState({ s: 'chat' }, ''); } catch (e) {}
     if (confirm('대화를 여기서 마무리할까요? 말한 표현은 저장할 수 있어요.')) finishChat();
     return;
   }
+  if (S.screen === 'summary' && S.arg && S.arg.sessionDone) return go('home', undefined, true);
   if (S.screen === 'summary') { try { history.pushState({ s: 'summary' }, ''); } catch (e) {} toast('저장하고 마치기를 눌러 주세요'); return; }
   go(S.screen === 'intro' ? 'places' : 'home', undefined, true);
 });
@@ -1090,13 +1141,15 @@ function syncDock() {
   }
 }
 new MutationObserver(() => syncDock()).observe(document.getElementById('app'), { childList: true, subtree: true });
+let vvMax = 0;
 function syncKeyboard() {
   const vv = window.visualViewport; if (!vv) return;
   const off = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
   document.documentElement.style.setProperty('--kbOffset', off + 'px');
   const ae = document.activeElement;
   const typing = ae && /^(INPUT|TEXTAREA)$/.test(ae.tagName) && ae.closest && ae.closest('.dock');
-  document.body.classList.toggle('kbd', !!typing && (vv.height < screen.height * 0.6 || off > 80));
+  vvMax = Math.max(vvMax, vv.height);
+  document.body.classList.toggle('kbd', !!typing && (vv.height < screen.height * 0.6 || off > 80 || vv.height < vvMax - 150));
 }
 if (window.visualViewport) { visualViewport.addEventListener('resize', syncKeyboard); visualViewport.addEventListener('scroll', syncKeyboard); }
 document.addEventListener('focusin', () => setTimeout(syncKeyboard, 300));
