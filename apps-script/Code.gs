@@ -68,6 +68,7 @@ function doPost(e) {
       case 'listNotes':    return out_({ ok: true, data: listNotes_() });
       case 'deleteNote':   return out_({ ok: true, data: deleteNote_(body.noteId) });
       case 'translate':    return out_({ ok: true, data: translate_(body.text || '') });
+      case 'stt':          return out_({ ok: true, data: stt_(body.audio || '', body.mime || '', body.phrases || []) });
       case 'tts':          return out_({ ok: true, data: { audio: tts_(body.text || '', body.voice) } });
       case 'setPrefs':     return out_({ ok: true, data: setPrefs_(body.prefs || {}) });
       default:             return out_({ ok: false, error: 'unknown_action' });
@@ -173,6 +174,52 @@ function tts_(text, voice) {
   props.setProperty(mKey, String(used + text.length));
   return JSON.parse(resp.getContentText()).audioContent || null;
 }
+/* ---------- 음성 → 글자 (Google Cloud Speech-to-Text) ----------
+ * 폰에서 버튼을 다시 누를 때까지 녹음한 오디오(webm/opus, 최대 약 60초)를 받아 한 번에 변환한다.
+ * 같은 Google Cloud 키(GOOGLE_TTS_KEY)를 쓴다 — 키 제한에 Speech-to-Text API가 허용돼 있어야 함. */
+function stt_(b64, mime, phrases) {
+  const props = PropertiesService.getScriptProperties();
+  const key = props.getProperty('GOOGLE_TTS_KEY');
+  if (!key) throw new Error('stt_unavailable');
+  if (!b64 || b64.length < 200) return { text: '', conf: 0, alts: [] };
+  if (b64.length > 9000000) throw new Error('stt_too_long');
+  const enc = /ogg/i.test(mime) ? 'OGG_OPUS' : 'WEBM_OPUS';
+  const ctx = (phrases || []).map(p => String(p).replace(/~/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 30);
+  const body = {
+    config: {
+      encoding: enc, languageCode: 'en-US', enableAutomaticPunctuation: true, maxAlternatives: 3,
+      model: 'latest_long', speechContexts: ctx.length ? [{ phrases: ctx, boost: 8 }] : []
+    },
+    audio: { content: b64 }
+  };
+  const resp = UrlFetchApp.fetch('https://speech.googleapis.com/v1/speech:recognize?key=' + encodeURIComponent(key), {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true, payload: JSON.stringify(body)
+  });
+  if (resp.getResponseCode() !== 200) {
+    props.setProperty('LAST_STT_ERR', resp.getResponseCode() + ' ' + resp.getContentText().slice(0, 300));
+    throw new Error('stt_failed');
+  }
+  const r = JSON.parse(resp.getContentText()).results || [];
+  const text = r.map(x => (x.alternatives && x.alternatives[0] && x.alternatives[0].transcript || '').trim()).filter(Boolean).join(' ');
+  const confs = r.map(x => x.alternatives && x.alternatives[0] && x.alternatives[0].confidence).filter(c => typeof c === 'number');
+  const alts = [];
+  r.forEach(x => (x.alternatives || []).slice(1).forEach(a => a.transcript && alts.push(a.transcript.trim())));
+  const secs = Number(String((r[r.length - 1] || {}).resultEndTime || '0').replace('s', '')) || 0;
+  const mKey = 'STT_SECS_' + today_().slice(0, 7);
+  props.setProperty(mKey, String((Number(props.getProperty(mKey)) || 0) + Math.ceil(secs)));
+  return { text: text, conf: confs.length ? confs.reduce((a, b) => a + b, 0) / confs.length : (text ? 0.8 : 0), alts: alts.slice(0, 6), secs: secs };
+}
+function testSTT() {
+  // 키에 STT가 허용됐는지: 짧은 무음 오디오 대신 API 응답 코드만 확인
+  const key = PropertiesService.getScriptProperties().getProperty('GOOGLE_TTS_KEY');
+  const r = UrlFetchApp.fetch('https://speech.googleapis.com/v1/speech:recognize?key=' + encodeURIComponent(key), {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    payload: JSON.stringify({ config: { encoding: 'LINEAR16', sampleRateHertz: 16000, languageCode: 'en-US' }, audio: { content: Utilities.base64Encode(Utilities.newBlob(new Array(3200).fill(0)).getBytes()) } })
+  });
+  Logger.log('STT ' + r.getResponseCode() + ' ' + r.getContentText().slice(0, 200));
+  if (r.getResponseCode() === 200) { PropertiesService.getScriptProperties().setProperty('STT_ON', 'yes'); Logger.log('STT_ON=yes'); }
+}
+
 function testTTS() {
   const key = PropertiesService.getScriptProperties().getProperty('GOOGLE_TTS_KEY');
   const r = UrlFetchApp.fetch('https://texttospeech.googleapis.com/v1/voices?languageCode=en-US&key=' + encodeURIComponent(key), { muteHttpExceptions: true });
@@ -322,6 +369,7 @@ function getState_() {
     activeDays: countActiveDays_(),
     streakNow: streakNow_(p),
     ttsOn: !!PropertiesService.getScriptProperties().getProperty('GOOGLE_TTS_KEY'),
+    sttOn: PropertiesService.getScriptProperties().getProperty('STT_ON') === 'yes',
     todaySessions: rows_('sessions').filter(r => r.date === today_()).length,
     todayReviews: rows_('reviews').filter(r => r.date === today_()).length,
     todayMinutes: rows_('sessions').filter(r => r.date === today_()).reduce((a, r) => a + (Number(r.minutes) || 0), 0)

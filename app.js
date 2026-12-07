@@ -5,7 +5,7 @@
 'use strict';
 
 const API = 'https://script.google.com/macros/s/AKfycbynbhC9RDS5oTgbVjhnOQm69_8FocCBmzSaYEgHqUrf7Z8gomWt7EC_P_GaHY_ICBoavg/exec';
-const VERSION = 'MVP 1.2';
+const VERSION = 'MVP 1.3';
 const MAX_TURNS = 6, TWIST_TURN = 3, CONF_MIN = 0.7, REVIEW_BATCH = 8;
 
 /* ---------- 작은 도우미 ---------- */
@@ -77,7 +77,8 @@ async function api(action, body, timeoutMs) {
     const j = await r.json();
     if (!j.ok) {
       if (j.error === 'auth') { store.del('pw'); pw = ''; go('login'); throw new Error('비밀번호가 맞지 않아요'); }
-      throw new Error(j.error || 'server');
+      const known = { bad_model_json: 'AI 응답 형식이 잠깐 꼬였어요', note_not_found: '그 표현을 찾지 못했어요', unknown_action: '앱을 새로고침해 주세요' };
+      throw new Error(known[j.error] || '서버가 잠깐 바빠요. 다시 시도해 주세요');
     }
     return j.data;
   } catch (e) {
@@ -164,13 +165,13 @@ let listening = null;
 /* 버튼을 다시 누를 때까지 계속 듣기.
  * 안드로이드 크롬은 말이 잠깐 끊기면 인식을 스스로 끝내므로, 사용자가 멈추기 전까지 자동으로 다시 시작하고
  * 조각들을 이어 붙인다. 최대 90초. */
-function liveBox(text) {
+function liveBox(text, html) {
   let el = document.getElementById('liveTx');
   if (text == null) { if (el) el.remove(); return; }
   if (!el) { el = document.createElement('div'); el.id = 'liveTx'; el.className = 'livebox'; document.body.appendChild(el); }
-  el.innerHTML = '<span class="rec-dot"></span> ' + (text ? esc(text) : '<span style="opacity:.7">듣고 있어요… 다 말했으면 🎙️를 다시 눌러요</span>');
+  el.innerHTML = '<span class="rec-dot"></span> ' + (text ? (html ? text : esc(text)) : '<span style="opacity:.7">듣고 있어요… 다 말했으면 🎙️를 다시 눌러요</span>');
 }
-function listen() {
+function listenWS() {
   return new Promise(async (res, rej) => {
     if (!SR) return rej(new Error('이 브라우저는 음성 인식을 지원하지 않아요. 키보드로 입력해 주세요'));
     const N = t => String(t || '').toLowerCase().replace(/[^a-z0-9' ]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -224,6 +225,75 @@ function listen() {
     };
     liveBox('');
     try { startOne(); } catch (e) { await sleep(400); try { startOne(); } catch (e2) { sess.fatal = '음성 인식을 시작하지 못했어요. 다시 눌러 주세요'; finish(); } }
+  });
+}
+/* ---------- 녹음 방식: 버튼을 다시 누를 때까지 계속 녹음 → 서버에서 Google STT로 한 번에 변환 ----------
+ * 크롬 음성 인식을 쓰지 않으므로 쉬어도 끊기지 않고 「띵」 소리도 없다. 최대 60초. */
+let sttBusy = false;
+const useRecorder = () => prefs.recMode !== 'webspeech' && !!(S.state && S.state.sttOn) && !!window.MediaRecorder;
+function listen(hints) { return useRecorder() ? listenRec(hints) : listenWS(); }
+function sttHints() {
+  if (S.screen === 'chat' && S.cv) return S.cv.sc.missions.map(m => m.en);
+  if (S.screen === 'intro' && S.arg) { const sc = SCENES.find(x => x.id === S.arg); return sc ? sc.missions.map(m => m.en) : []; }
+  return [];
+}
+function blobToB64(blob) {
+  return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1] || ''); fr.onerror = rej; fr.readAsDataURL(blob); });
+}
+function listenRec(hints) {
+  return new Promise(async (res, rej) => {
+    if (sttBusy) return rej(new Error('canceled'));
+    const sess = { stopped: false, canceled: false, done: false, t0: Date.now(), rec: null, stream: null,
+      stop() { this.stopped = true; try { this.rec && this.rec.state !== 'inactive' && this.rec.stop(); } catch (e) {} },
+      cancel() { this.canceled = true; this.stopped = true; this.stop(); } };
+    listening = sess;
+    hush();
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+    catch (e) { if (listening === sess) listening = null; return rej(new Error('마이크 권한이 필요해요. 주소창 옆 자물쇠에서 마이크를 허용해 주세요')); }
+    sess.stream = stream; micReady = true;
+    if (sess.stopped) { stream.getTracks().forEach(t => t.stop()); if (listening === sess) listening = null; return rej(new Error('canceled')); }
+    const mime = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/webm'].find(m => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) || '';
+    let rec;
+    try { rec = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 32000 } : undefined); }
+    catch (e) { stream.getTracks().forEach(t => t.stop()); if (listening === sess) listening = null; return rej(new Error('이 브라우저는 녹음을 지원하지 않아요')); }
+    sess.rec = rec;
+    const chunks = [];
+    rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    /* 소리 크기 막대: 쉬어도 녹음 중이라는 걸 눈으로 확인 */
+    let ac = null, an = null, buf = null;
+    try { ac = new (window.AudioContext || window.webkitAudioContext)(); an = ac.createAnalyser(); an.fftSize = 512; ac.createMediaStreamSource(stream).connect(an); buf = new Uint8Array(an.fftSize); } catch (e) { an = null; }
+    const tick = setInterval(() => {
+      if (sess.stopped) return;
+      const sec = Math.floor((Date.now() - sess.t0) / 1000);
+      let lvl = 0;
+      if (an) { an.getByteTimeDomainData(buf); let m = 0; for (let i = 0; i < buf.length; i++) m = Math.max(m, Math.abs(buf[i] - 128)); lvl = Math.min(5, Math.round(m / 12)); }
+      const bars = '▮'.repeat(lvl) + '▯'.repeat(5 - lvl);
+      liveBox(`녹음 중 ${sec}초 <span style="letter-spacing:1px">${bars}</span>` + (sec >= 50 ? ' · <b>10초 뒤 자동으로 끝나요</b>' : ' · 쉬어도 계속 녹음돼요. 다 말했으면 🎙️'), true);
+      if (sec >= 60) sess.stop();
+    }, 150);
+    rec.onstop = async () => {
+      clearInterval(tick);
+      try { ac && ac.close(); } catch (e) {}
+      stream.getTracks().forEach(t => t.stop());
+      if (listening === sess) listening = null;
+      if (sess.canceled) { liveBox(null); return rej(new Error('canceled')); }
+      const blob = new Blob(chunks, { type: rec.mimeType || mime || 'audio/webm' });
+      if (Date.now() - sess.t0 < 700 || blob.size < 1200) { liveBox(null); return rej(new Error('잘 못 들었어요. 다시 말해 볼까요?')); }
+      sttBusy = true; liveBox('⏳ 글자로 바꾸는 중…', true); if (S.screen === 'chat' && S.cv) drawDock();
+      try {
+        const b64 = await blobToB64(blob);
+        const d = await api('stt', { audio: b64, mime: blob.type, phrases: (hints || sttHints()).slice(0, 20) }, 40000);
+        sttBusy = false; liveBox(null);
+        if (!d || !d.text) return rej(new Error('잘 못 들었어요. 조금 더 크게 다시 말해 볼까요?'));
+        res({ text: d.text, conf: d.conf || 0.8, alts: d.alts || [] });
+      } catch (e) {
+        sttBusy = false; liveBox(null);
+        rej(new Error('글자로 바꾸지 못했어요. 다시 말하거나 ⌨️로 입력해 주세요'));
+      } finally { if (S.screen === 'chat' && S.cv) drawDock(); }
+    };
+    rec.start(250);
+    liveBox('녹음 중 0초 · 쉬어도 계속 녹음돼요. 다 말했으면 🎙️', true);
   });
 }
 function stopListening() { if (listening) listening.stop(); }
@@ -548,8 +618,8 @@ function drawDock() {
     host.innerHTML = `<div class="dock"><div class="dock-in"><button class="btn" id="fin">🐾 마무리하고 표현 저장하기</button></div></div>`;
     document.getElementById('fin').onclick = finishChat; return;
   }
-  const disabled = cv.busy === 'think' || cv.repeating != null;
-  const label = cv.repeating != null ? (listening ? '따라 말하는 중… 끝나면 다시 눌러요' : '') : cv.busy === 'think' ? '생각 중…' : cv.busy ? '상대가 말하는 중 · 눌러서 끊고 말하기' : listening ? '듣는 중… 다 말했으면 🎙️를 다시 눌러요' : cv.confirm ? '맞으면 보내기, 아니면 고쳐서 보내요' : cv.pendingHint ? '힌트를 보고 다시 말해 보세요' : '눌러서 영어로 말하기';
+  const disabled = cv.busy === 'think' || cv.repeating != null || sttBusy;
+  const label = sttBusy ? '글자로 바꾸는 중…' : cv.repeating != null ? (listening ? '따라 말하는 중… 끝나면 다시 눌러요' : '') : cv.busy === 'think' ? '생각 중…' : cv.busy ? '상대가 말하는 중 · 눌러서 끊고 말하기' : listening ? '듣는 중… 다 말했으면 🎙️를 다시 눌러요' : cv.confirm ? '맞으면 보내기, 아니면 고쳐서 보내요' : cv.pendingHint ? '힌트를 보고 다시 말해 보세요' : '눌러서 영어로 말하기';
   host.innerHTML = `<div class="dock"><div class="dock-in">
     ${cv.confirm ? `<div class="confirm"><div class="muted">이렇게 말한 거 맞아요?</div><textarea class="field" id="cfTx" rows="1" style="font-weight:700;resize:vertical;min-height:44px">${esc(cv.confirm.text)}</textarea>
       <div><button class="btn small" id="cfYes">보내기</button><button class="btn small ghost" id="cfNo">다시 말하기</button></div></div>` : ''}
@@ -820,7 +890,7 @@ async function showReviewItem(R) {
   document.getElementById('back').onclick = () => go('home');
   const p = await R.prompts[it.id];
   if (S.screen !== 'review') return;
-  if (!p || p.error) { toast('문제를 못 만들었어요: ' + (p && p.error)); R.idx++; return showReviewItem(R); }
+  if (!p || p.error) { toast('문제를 하나 못 만들어서 건너뛰어요'); R.idx++; return showReviewItem(R); }
   const st = { answer: null };
   const draw = () => {
     $app.innerHTML = `<div class="top"><button class="side" id="back">←</button><h1>📒 복습 ${R.done + 1}/${R.done + R.items.length - R.idx}</h1></div>
@@ -965,6 +1035,7 @@ function settings() {
   const st = S.state;
   $app.innerHTML = `<div class="top"><h1>⚙️ 설정</h1></div>
     <div class="card">
+      <div class="set"><div>🎙️ 녹음 방식<div class="muted">${S.state && S.state.sttOn ? '「끊김 없는 녹음」은 쉬어도 안 끊기고 띵 소리가 없어요' : '서버 설정 전이라 실시간 자막 방식을 써요'}</div></div><select id="recMode"><option value="record" ${prefs.recMode !== 'webspeech' ? 'selected' : ''}>끊김 없는 녹음</option><option value="webspeech" ${prefs.recMode === 'webspeech' ? 'selected' : ''}>실시간 자막</option></select></div>
       <div class="set"><div>💡 힌트 먼저 주기<div class="muted">틀리면 바로 고쳐 주지 않고 힌트로 한 번 더 기회</div></div><input type="checkbox" id="hints" ${prefs.hints ? 'checked' : ''} style="width:24px;height:24px"></div>
       <div class="set"><div>✍️ 말한 뒤 항상 확인하기<div class="muted">보내기 전에 인식된 문장을 보고 고칠 수 있어요</div></div><input type="checkbox" id="cfAlways" ${prefs.confirmAlways ? 'checked' : ''} style="width:24px;height:24px"></div>
       <div class="set"><div>🎧 실제 사람 같은 목소리<div class="muted">${S.state && S.state.ttsOn ? 'Google 고품질 음성 (월 무료 한도 안에서)' : '서버 설정 전이라 폰 음성을 써요'}</div></div><input type="checkbox" id="cloudV" ${prefs.cloudVoice !== false ? 'checked' : ''} style="width:24px;height:24px"></div>
@@ -981,6 +1052,7 @@ function settings() {
     <p class="muted center" style="font-size:12px">냥이 영어회화 ${VERSION} · 사진: Pexels · 대화: Claude<br><a href="test.html" style="color:var(--sub)">기기 테스트 페이지</a></p>
     ${nav('settings')}`;
   bindNav();
+  document.getElementById('recMode').onchange = e => { prefs.recMode = e.target.value; savePrefs(); };
   document.getElementById('hints').onchange = e => { prefs.hints = e.target.checked; savePrefs(); };
   document.getElementById('cloudV').onchange = e => { prefs.cloudVoice = e.target.checked; savePrefs(); speak("Hey there! What can I get started for you?", 'en-US-Chirp3-HD-Charon'); };
   document.getElementById('cfAlways').onchange = e => { prefs.confirmAlways = e.target.checked; savePrefs(); };
