@@ -220,6 +220,18 @@ function testSTT() {
   if (r.getResponseCode() === 200) { PropertiesService.getScriptProperties().setProperty('STT_ON', 'yes'); Logger.log('STT_ON=yes'); }
 }
 
+function testSTTRoundtrip() {
+  // 실제 사람 목소리 대신 TTS로 만든 OGG_OPUS 음성을 앱과 같은 설정으로 STT에 보내 본다
+  const key = PropertiesService.getScriptProperties().getProperty('GOOGLE_TTS_KEY');
+  const r = UrlFetchApp.fetch('https://texttospeech.googleapis.com/v1/text:synthesize?key=' + encodeURIComponent(key), {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    payload: JSON.stringify({ input: { text: 'Hi, I have a reservation under Kim. Is there any chance I could get a late check out?' }, voice: { languageCode: 'en-US', name: 'en-US-Chirp3-HD-Charon' }, audioConfig: { audioEncoding: 'OGG_OPUS' } })
+  });
+  const a = JSON.parse(r.getContentText()).audioContent;
+  const t0 = Date.now();
+  try { Logger.log(JSON.stringify(stt_(a, 'audio/ogg', ['I have a reservation under ~.', 'Is there any chance ~?'])) + ' ' + (Date.now() - t0) + 'ms'); }
+  catch (e) { Logger.log('FAIL ' + e.message + ' ' + PropertiesService.getScriptProperties().getProperty('LAST_STT_ERR')); }
+}
 function testTTS() {
   const key = PropertiesService.getScriptProperties().getProperty('GOOGLE_TTS_KEY');
   const r = UrlFetchApp.fetch('https://texttospeech.googleapis.com/v1/voices?languageCode=en-US&key=' + encodeURIComponent(key), { muteHttpExceptions: true });
