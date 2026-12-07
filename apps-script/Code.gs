@@ -68,7 +68,7 @@ function doPost(e) {
       case 'listNotes':    return out_({ ok: true, data: listNotes_() });
       case 'deleteNote':   return out_({ ok: true, data: deleteNote_(body.noteId) });
       case 'translate':    return out_({ ok: true, data: translate_(body.text || '') });
-      case 'stt':          return out_({ ok: true, data: stt_(body.audio || '', body.mime || '', body.phrases || []) });
+      case 'stt':          return out_({ ok: true, data: stt_(body.audio || '', body.mime || '', body.phrases || [], body.rate) });
       case 'tts':          return out_({ ok: true, data: { audio: tts_(body.text || '', body.voice) } });
       case 'setPrefs':     return out_({ ok: true, data: setPrefs_(body.prefs || {}) });
       default:             return out_({ ok: false, error: 'unknown_action' });
@@ -177,7 +177,7 @@ function tts_(text, voice) {
 /* ---------- 음성 → 글자 (Google Cloud Speech-to-Text) ----------
  * 폰에서 버튼을 다시 누를 때까지 녹음한 오디오(webm/opus, 최대 약 60초)를 받아 한 번에 변환한다.
  * 같은 Google Cloud 키(GOOGLE_TTS_KEY)를 쓴다 — 키 제한에 Speech-to-Text API가 허용돼 있어야 함. */
-function stt_(b64, mime, phrases) {
+function stt_(b64, mime, phrases, rate) {
   const props = PropertiesService.getScriptProperties();
   const key = props.getProperty('GOOGLE_TTS_KEY');
   if (!key) throw new Error('stt_unavailable');
@@ -187,7 +187,7 @@ function stt_(b64, mime, phrases) {
   const ctx = (phrases || []).map(p => String(p).replace(/~/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 30);
   const body = {
     config: {
-      encoding: enc, languageCode: 'en-US', enableAutomaticPunctuation: true, maxAlternatives: 3,
+      encoding: enc, sampleRateHertz: [8000, 12000, 16000, 24000, 48000].indexOf(Number(rate)) >= 0 ? Number(rate) : 48000, languageCode: 'en-US', enableAutomaticPunctuation: true, maxAlternatives: 3,
       model: 'latest_long', speechContexts: ctx.length ? [{ phrases: ctx, boost: 8 }] : []
     },
     audio: { content: b64 }
@@ -225,7 +225,7 @@ function testSTTRoundtrip() {
   const key = PropertiesService.getScriptProperties().getProperty('GOOGLE_TTS_KEY');
   const r = UrlFetchApp.fetch('https://texttospeech.googleapis.com/v1/text:synthesize?key=' + encodeURIComponent(key), {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-    payload: JSON.stringify({ input: { text: 'Hi, I have a reservation under Kim. Is there any chance I could get a late check out?' }, voice: { languageCode: 'en-US', name: 'en-US-Chirp3-HD-Charon' }, audioConfig: { audioEncoding: 'OGG_OPUS' } })
+    payload: JSON.stringify({ input: { text: 'Hi, I have a reservation under Kim. Is there any chance I could get a late check out?' }, voice: { languageCode: 'en-US', name: 'en-US-Chirp3-HD-Charon' }, audioConfig: { audioEncoding: 'OGG_OPUS', sampleRateHertz: 48000 } })
   });
   const a = JSON.parse(r.getContentText()).audioContent;
   const t0 = Date.now();
